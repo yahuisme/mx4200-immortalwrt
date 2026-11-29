@@ -28,7 +28,9 @@ class OfficialMigrationTests(unittest.TestCase):
         self.assertIn('REPO_URL="https://github.com/immortalwrt/immortalwrt.git"', settings)
         self.assertIn('REPO_REF="latest-release"', settings)
         self.assertNotIn('REPO_BRANCH=', settings)
-        self.assertIn('最新官方正式稳定版', (ROOT / 'README.md').read_text())
+        intro = (ROOT / 'README.md').read_text().splitlines()[2]
+        self.assertIn('Stable Release', intro)
+        self.assertIn('](https://downloads.immortalwrt.org/releases/)', intro)
         text = (ROOT / '.github/workflows/MX4200.yml').read_text()
         self.assertIn('official_release.py', text)
         self.assertIn('git checkout -f --detach FETCH_HEAD', text)

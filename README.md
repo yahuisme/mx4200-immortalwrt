@@ -1,26 +1,25 @@
 # MX4200 / MX4300 / HomeWRK ImmortalWrt
 
-每次构建跟随 [ImmortalWrt 最新官方正式稳定版](https://downloads.immortalwrt.org/releases/)，不使用 Snapshot 或候选版。支持 Linksys MX4200v1、MX4200v2、MX4300 和 HomeWRK。
+基于 [ImmortalWrt 最新官方 Stable Release](https://downloads.immortalwrt.org/releases/) 版本，支持 Linksys MX4200v1、MX4200v2、MX4300 和 HomeWRK。
 
 ## 固件下载
 
-前往 [Releases](https://github.com/yahuisme/mx4200-immortalwrt/releases)，选择对应发布组：
+在 [Releases](https://github.com/yahuisme/mx4200-immortalwrt/releases) 按机型和硬件版本下载，不可混刷：
 
 - **MX4200**：MX4200v1、MX4200v2
 - **MX4300**：MX4300、HomeWRK
 
-按机型和硬件版本选择镜像，不可混刷。
-
 | 文件名后缀 | 用途 |
 | --- | --- |
-| `factory.bin` | MX4200v1/v2、MX4300 从原厂后台刷入 |
+| `factory.bin` | MX4200v1/v2、MX4300 从原厂后台首次刷入 |
 | `factory.ubi` | HomeWRK 命令行写入，按下方教程安装无需下载 |
-| `sysupgrade.bin` | 固件升级；也用于 HomeWRK 从临时系统安装正式固件 |
-| `initramfs-uImage.itb` | HomeWRK 从 U 盘启动的临时系统，不写入闪存 |
+| `sysupgrade.bin` | LuCI 安装正式固件或日常升级 |
+| `initramfs-uImage.itb` | HomeWRK 的同版本官方原版临时系统，从 U 盘启动，不写入闪存 |
 
-HomeWRK 临时镜像使用同版本的 ImmortalWrt 官方原版，不重新编译。U 盘启动后访问 `192.168.1.1`，在 LuCI 中安装本项目的正式固件。
+**首次安装：[Linksys 刷机教程](linksys-first-flash.md)**
 
-**首次安装：[Linksys 刷机教程](linksys-first-flash.md)。MX4200v1/v2、MX4300 从原厂后台刷入 `factory.bin`，再经 LuCI 升级 `sysupgrade.bin`；HomeWRK 拆机连接 TTL，通过 U 盘启动 `initramfs-uImage.itb`，再经 LuCI 后台升级 `sysupgrade.bin`。**
+- **MX4200v1/v2、MX4300：原厂后台刷入 `factory.bin`，再进 LuCI 刷入 `sysupgrade.bin`。**
+- **HomeWRK：拆机接 TTL，从 U 盘启动 `initramfs-uImage.itb`，再用 `192.168.1.1` 的 LuCI 刷入 `sysupgrade.bin`。**
 
 ## 功能与应用
 
@@ -33,19 +32,18 @@ HomeWRK 临时镜像使用同版本的 ImmortalWrt 官方原版，不重新编�
 | 高级重启 | MX4200v1/v2、MX4300 支持双分区切换，HomeWRK 不支持 |
 | CPU 性能 | 调节 CPU 调频策略 |
 | 网络唤醒 | 唤醒局域网设备 |
-| 网页终端 | 浏览器终端访问 |
+| 网页终端 | 在浏览器中使用终端 |
 
-HomeProxy 和 sing-box 从 [yahuisme/packages](https://github.com/yahuisme/packages) 的 `main` 分支构建。HomeProxy 默认未配置节点，使用前需添加节点或导入订阅，并选用节点。
+HomeProxy 和 sing-box 从 [yahuisme/packages](https://github.com/yahuisme/packages) 的 `main` 分支构建。使用 HomeProxy 前，请添加节点或导入订阅，再选择节点。
 
-Aurora 主题和配置插件使用 [Aurora 项目的签名 APK](https://github.com/eamonxg/luci-theme-aurora)，可在 **系统 → 软件包** 刷新列表并更新。
-保留配置升级时，本项目不会重写 Aurora 偏好；若新版 Aurora 自行迁移配置格式，可能按其上游模板重置主题设置，建议升级前保存自定义配置。
+Aurora 主题和配置插件使用 [Aurora 项目签名的 APK](https://github.com/eamonxg/luci-theme-aurora)，可在 **系统 → 软件包** 更新。保留配置升级不会重写 Aurora 设置，但主题自身迁移可能重置偏好，升级前建议备份。
 
 ## 默认设置
 
 以下设置在首次安装或不保留配置升级后生效。
 
 - 管理地址：`192.168.10.1`
-- 登录：`root`，初始密码留空
+- 登录：`root`，初始密码留空；首次登录后请设置管理员密码
 - 主机名随型号设置，时区为 `Asia/Hong_Kong`
 - Wi-Fi 名称：MX4200v1/v2 为 `MX4200`；MX4300、HomeWRK 为 `MX4300`
 - Wi-Fi 密码：`12345678`
@@ -56,9 +54,8 @@ Aurora 主题和配置插件使用 [Aurora 项目的签名 APK](https://github.c
 | 信道 | 11 | 48 | 149 |
 | 配置功率 | 23 dBm | 25 dBm | 25 dBm |
 
-三频预设使用 `US` 区域；默认 Wi-Fi 加密为 WPA2-PSK（CCMP）。
-新生成的接入点使用对应机型的默认 Wi-Fi 名称，即使无线设备较晚才被识别。若首次启动未能识别预期的三频布局，仍会设置主机名和时区，但不会套用表中的无线参数；需要时可在 LuCI 手动调整。后续重启不会重试三频预设，保留配置升级也不会覆盖已保存的设置。
+默认 Wi-Fi 加密为 WPA2-PSK（CCMP）。表中三频预设（区域 `US`）只在首启识别到完整布局时应用；否则请在 LuCI 手动调整。晚识别的无线设备新建接入点时，仍使用对应机型的默认名称。保留配置升级不覆盖已保存的设置。
 
 ## 构建与发布
 
-每天香港时间 06:00 自动构建，也可手动运行 [Actions](https://github.com/yahuisme/mx4200-immortalwrt/actions/workflows/MX4200.yml)。每次构建四个机型，按 MX4200、MX4300 两组发布，每组保留最近一期构建。
+每天香港时间 06:00 自动构建四个机型，也可在 [Actions](https://github.com/yahuisme/mx4200-immortalwrt/actions/workflows/MX4200.yml) 手动运行。每组仅保留最新正式发布。
