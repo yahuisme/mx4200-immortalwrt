@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from revision_fixture import git
 from test_cache_workflow import ROOT, step
 from test_dual_publish import INITRAMFS, official_record, profile_fixture
 
@@ -15,11 +16,11 @@ official_download() {
     command python3 - "$@" <<'PY'
 import json, sys
 from pathlib import Path
-assert sys.argv[1:] == ['scripts/official_initramfs.py', 'firmware/mx4300-homewrk', '--record', 'build-record/official-initramfs.json']
+assert sys.argv[1:] == ['scripts/official_initramfs.py', 'firmware/mx4300-homewrk', '--record', 'build-record/official-initramfs.json', '--resolved', 'build-record/official-release.json']
 destination = Path(sys.argv[2])
 assert len(list(Path('firmware/mx4200').glob('*.bin'))) == 4
 assert len([p for p in destination.iterdir() if p.suffix in ('.bin', '.ubi')]) == 4
-record = Path('fixture-official.json').read_bytes()
+record = Path(sys.argv[6]).read_bytes()
 (destination / json.loads(record)['name']).write_bytes(b'fixture image')
 Path(sys.argv[4]).write_bytes(record)
 with Path('official-download-calls').open('a') as calls:
@@ -38,7 +39,7 @@ class ReleaseTests(unittest.TestCase):
         download = ('python3 scripts/official_initramfs.py firmware/mx4300-homewrk '
                     '--record build-record/official-initramfs.json')
         self.assertLess(body.index('release_images.py stage'), body.index(download))
-        self.assertIn('refs/heads/master', body)
+        self.assertIn('refs/tags/$SOURCE_TAG', body)
 
     def fixture(self, base):
         profile_fixture(base)
@@ -50,11 +51,16 @@ class ReleaseTests(unittest.TestCase):
         (base/'tmp').mkdir()
         (base/'tmp/.packageinfo').write_text('')
         (base/'build-record').mkdir()
-        (base/'build-record/source-ref.txt').write_text('refs/heads/master\n')
-        (base/'build-record/source-revision.txt').write_text('r123-ccccccc\n')
-        (base/'build-record/source-sha.txt').write_text('c'*40+'\n')
-        (base/'fixture-official.json').write_text(json.dumps(official_record()))
-        data={'target':'qualcommax/ipq807x','version_number':'SNAPSHOT','version_code':'r123-ccccccc', 'profiles': {}}
+        (base/'build-record/source-ref.txt').write_text('refs/tags/v25.12.2\n')
+        (base/'build-record/source-tag.txt').write_text('v25.12.2\n')
+        # Native stable revision and tag commit are separate identities.
+        (base/'build-record/source-revision.txt').write_text('r123-abcdef0\n')
+        git(base, 'init', '-q')
+        git(base, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+            'commit', '--allow-empty', '-qm', 'official release fixture')
+        (base/'build-record/source-sha.txt').write_text(git(base, 'rev-parse', 'HEAD') + '\n')
+        (base/'build-record/official-release.json').write_text(json.dumps(official_record()))
+        data={'target':'qualcommax/ipq807x','version_number':'25.12.2','version_code':'r123-abcdef0', 'profiles': {}}
         for device in ('mx4200v1','mx4200v2','mx4300','homewrk'):
             images = []
             for kind in ('factory','sysupgrade'):
@@ -117,12 +123,12 @@ python3() {
                                          set(profile['release_groups'][group]['images']))
                         tag=(directory/'version.txt').read_text().strip()
                         title=(directory/'title.txt').read_text().strip()
-                        self.assertRegex(tag,rf'^{device}-ImmortalWrt-r123-\d\d\.\d\d\.\d\d_\d\d\.\d\d\.\d\d$')
+                        self.assertRegex(tag,rf'^{device}-ImmortalWrt-25\.12\.2-r123-\d\d\.\d\d\.\d\d_\d\d\.\d\d\.\d\d$')
                         self.assertEqual(title,tag)
                         suffixes.append(tag.removeprefix(device+'-ImmortalWrt-'))
                         notes=(directory/'release-notes.md').read_text()
                         for text in ('构建时间：',
-                                     '[ImmortalWrt Snapshot](https://github.com/immortalwrt/immortalwrt/tree/' + 'c'*40 + ')',
+                                     '[ImmortalWrt 25.12.2 正式稳定版](https://github.com/immortalwrt/immortalwrt/tree/' + git(base, 'rev-parse', 'HEAD') + ')',
                                      '- 日常升级：在 LuCI 刷入对应机型和硬件版本的 `sysupgrade.bin`。',
                                      '[刷机教程与默认设置](https://github.com/yahuisme/mx4200-immortalwrt#固件下载)'):
                             self.assertIn(text,notes)
@@ -168,8 +174,8 @@ python3() {
                 self.assertNotEqual(result.returncode,0,result.stderr)
                 self.assertFalse((base/'firmware').exists())
 
-    def test_snapshot_identity_failure_blocks_download_and_release(self):
-        for fault in ('profile-version', 'source-ref', 'source-sha'):
+    def test_stable_identity_failure_blocks_download_and_release(self):
+        for fault in ('profile-version', 'source-tag', 'source-ref', 'source-sha', 'other-commit', 'ram-version'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 output, data = self.fixture(base)
@@ -178,12 +184,20 @@ python3() {
                     (output / 'profiles.json').write_text(json.dumps(data))
                 elif fault == 'source-ref':
                     (base / 'build-record/source-ref.txt').write_text('refs/tags/v26.01.0\n')
+                elif fault == 'source-tag':
+                    (base / 'build-record/source-tag.txt').write_text('v25.12.2-rc1\n')
+                elif fault == 'source-sha':
+                    (base / 'build-record/source-sha.txt').write_text('not-a-sha\n')
+                elif fault == 'other-commit':
+                    sha = git(base, 'rev-parse', 'HEAD')
+                    other = ('1' if sha[0] == '0' else '0') + sha[1:]
+                    (base / 'build-record/source-sha.txt').write_text(other + '\n')
                 else:
-                    (base / 'build-record/source-sha.txt').write_text('d'*40+'\n')
+                    (base / 'build-record/official-release.json').write_text(json.dumps(official_record() | {'version': '25.12.3'}))
                 result = self.stage(base)
                 self.assertNotEqual(result.returncode, 0)
-                if fault == 'source-sha':
-                    self.assertIn('Snapshot revision does not match source SHA', result.stdout)
+                if fault == 'other-commit':
+                    self.assertIn('Stable source SHA does not match checkout', result.stdout)
                 self.assertFalse((base/'official-download-calls').exists())
                 self.assertFalse(list((base / 'firmware').glob('*/version.txt')))
 

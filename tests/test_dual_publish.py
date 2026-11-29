@@ -12,7 +12,7 @@ from test_cache_workflow import ROOT, step
 
 GROUPS = {'mx4200': 'MX4200', 'mx4300-homewrk': 'MX4300'}
 RELEASE_IDS = {'mx4200': 100001, 'mx4300-homewrk': 100002}
-TAG_SUFFIX = '-ImmortalWrt-r123-26.11.24_00.00.00'
+TAG_SUFFIX = '-ImmortalWrt-25.12.2-r123-26.11.24_00.00.00'
 OLD_MX4200 = 'MX4200-ImmortalWrt-r100-26.11.22_00.00.00'
 OLD_MX4300 = 'MX4300-ImmortalWrt-r100-26.11.22_00.00.00'
 OLD_HOMEWRK = 'MX4300-HomeWRK-ImmortalWrt-25.12.2-r99-26.11.21_00.00.00'
@@ -138,7 +138,7 @@ def staged_fixture(base):
     (record/'build.json').write_text(json.dumps(dict(images=images)))
     metadata = record/'targets/qualcommax/ipq807x/profiles.json'
     metadata.parent.mkdir(parents=True)
-    metadata.write_text(json.dumps(dict(target='qualcommax/ipq807x', version_number='SNAPSHOT', version_code='r123-abcdef', profiles={
+    metadata.write_text(json.dumps(dict(target='qualcommax/ipq807x', version_number='25.12.2', version_code='r123-abcdef', profiles={
         board: dict(images=[dict(name=row['name'], size=row['size'],
                                  sha256=row['digest'].removeprefix('sha256:'),
                                  filesystem='squashfs')
@@ -188,7 +188,7 @@ class DualPublicationTests(unittest.TestCase):
                     self.assertIn('Staged image differs from build record', result.stderr)
 
     def test_native_metadata_failures_block_both_publications(self):
-        for fault in ('missing', 'malformed', 'missing-row', 'duplicate-row',
+        for fault in ('missing', 'malformed', 'wrong-version', 'missing-row', 'duplicate-row',
                       'wrong-size', 'wrong-digest', 'missing-digest'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
@@ -201,6 +201,7 @@ class DualPublicationTests(unittest.TestCase):
                 if fault == 'wrong-size': images[0]['size'] += 1
                 if fault == 'wrong-digest': images[0]['sha256'] = '0' * 64
                 if fault == 'missing-digest': images[0].pop('sha256')
+                if fault == 'wrong-version': data['version_number'] = '25.12.3'
                 path.write_text('{' if fault == 'malformed' else json.dumps(data))
                 if fault == 'missing': path.unlink()
                 result, calls = replay(base, pages)
@@ -284,7 +285,7 @@ class DualPublicationTests(unittest.TestCase):
             profile = json.loads((ROOT/'user/default/build.json').read_text())
             for index, (group, device) in enumerate(GROUPS.items()):
                 call = creates[index]
-                self.assertEqual(call[2], device+'-ImmortalWrt-r123-26.11.24_00.00.00')
+                self.assertEqual(call[2], device + TAG_SUFFIX)
                 expected = set(profile['release_groups'][group]['images'])
 
                 self.assertEqual({Path(p).name for p in call[3:call.index('--target')]},
@@ -325,7 +326,7 @@ class DualPublicationTests(unittest.TestCase):
         for missing in GROUPS:
             with self.subTest(missing=missing), tempfile.TemporaryDirectory() as tmp:
                 base=Path(tmp); pages=staged_fixture(base)
-                pages[0]=[r for r in pages[0] if r['tag_name']!=GROUPS[missing]+'-ImmortalWrt-r123-26.11.24_00.00.00']
+                pages[0]=[r for r in pages[0] if r['tag_name'] != GROUPS[missing] + TAG_SUFFIX]
                 result,calls=replay(base,pages)
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertFalse(any(a[:2] == ['release','delete'] for a in calls))

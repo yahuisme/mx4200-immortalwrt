@@ -1,7 +1,7 @@
-"""Regression checks for settings and native Snapshot version rendering.
+"""Regression checks for settings and native stable version rendering.
 
 SETTINGS_PRISTINE_SOURCE supplies pristine upstream files plus pinned LuCI.
-MX_VERSION_SOURCE supplies a tracking Snapshot Git tree and .config for version
+MX_VERSION_SOURCE supplies a stable Git tree and .config for version
 rendering only; MX4200_PREPARED_SOURCE remains a final defconfig/package fixture.
 The render harness runs no firmware build targets or compilation.
 """
@@ -191,14 +191,10 @@ class SettingsScriptTests(unittest.TestCase):
         epoch = subprocess.check_output(['./scripts/get_source_date_epoch.sh'],
                                         cwd=source, text=True).strip()
         self.assertRegex(revision, r'^r[0-9]+-[0-9a-f]{7,40}$')
-        # Snapshot uses a tracking branch and native Git revision/date, not release files.
+        # Stable release metadata can differ from the packaging tag commit and date.
         from revision_fixture import git
-        head = git(source, 'rev-parse', 'HEAD')
-        self.assertEqual(git(source, 'rev-parse', '@{u}'), head)
-        self.assertFalse((source / 'version').exists())
-        self.assertFalse((source / 'version.date').exists())
-        self.assertTrue(head.startswith(revision.split('-', 1)[1]))
-        self.assertEqual(epoch, git(source, 'log', '-1', '--format=%ct'))
+        self.assertEqual(revision, git(source, 'show', 'HEAD:version'))
+        self.assertEqual(epoch, git(source, 'show', 'HEAD:version.date'))
         self.assertRegex(epoch, r'^[0-9]+$')
         candidates = (
             source / 'target/linux/qualcommax/files/arch/arm64/boot/dts/qcom',
@@ -211,8 +207,10 @@ class SettingsScriptTests(unittest.TestCase):
             self.assertEqual(len(matches), 1, model)
             self.assertIn('model = "' + display + '";', matches[0].read_text())
         version_text = (source / 'include/version.mk').read_text()
-        version = 'SNAPSHOT'
-        self.assertIn('VERSION_NUMBER:=$(if $(VERSION_NUMBER),$(VERSION_NUMBER),SNAPSHOT)', version_text)
+        match = re.search(r'^VERSION_NUMBER:=\$\(if \$\(VERSION_NUMBER\),\$\(VERSION_NUMBER\),([0-9]+\.[0-9]+\.[0-9]+)\)$', version_text, re.M)
+        self.assertIsNotNone(match)
+        assert match is not None
+        version = match[1]
         # Execute the actual upstream VERSION_SED_SCRIPT, without any build targets.
         harness = '''empty:=
 space:=$(empty) $(empty)

@@ -38,6 +38,8 @@ class CachePublicationIntegrationTests(unittest.TestCase):
             release.ReleaseTests().fixture(base)
             (base / "bin").symlink_to(base / "openwrt_bin")
             prepare(base)
+            sha = subprocess.check_output(['git', '-C', str(base), 'rev-parse', '--verify', 'HEAD'], text=True)
+            (base / 'build-record/source-sha.txt').write_text(sha)
             if fault == 'metadata':
                 (base / '.external-packages/provenance.json').unlink()
             if fault == 'validation':
@@ -95,7 +97,9 @@ python3() {
 }
 docker_exec() {
     shift
-    if [ "$1" = python3 ] && [ "$2" = /cache-scripts/build_record.py ]; then
+    if [ "$1" = git ]; then
+        command "$@"
+    elif [ "$1" = python3 ] && [ "$2" = /cache-scripts/build_record.py ]; then
         python3 scripts/build_record.py "$DK_OPENWRT" build-record
     elif [ "$1" = python3 ] && [ "$2" = /cache-scripts/cache.py ]; then
         [ "$FAULT" != package ] || return 17

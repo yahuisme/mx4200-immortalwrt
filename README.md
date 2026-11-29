@@ -1,6 +1,6 @@
 # MX4200 / MX4300 / HomeWRK ImmortalWrt
 
-每次构建跟随 [ImmortalWrt 官方 Snapshot 源码](https://github.com/immortalwrt/immortalwrt/tree/master)，支持 Linksys MX4200v1、MX4200v2、MX4300 和 HomeWRK。
+每次构建跟随 [ImmortalWrt 最新官方正式稳定版](https://downloads.immortalwrt.org/releases/)，不使用 Snapshot 或候选版。支持 Linksys MX4200v1、MX4200v2、MX4300 和 HomeWRK。
 
 ## 固件下载
 
@@ -18,7 +18,7 @@
 | `sysupgrade.bin` | 固件升级；也用于 HomeWRK 从临时系统安装正式固件 |
 | `initramfs-uImage.itb` | HomeWRK 从 U 盘启动的临时系统，不写入闪存 |
 
-HomeWRK 临时镜像跟随 ImmortalWrt 最新官方稳定版，原样随 Release 提供，不重新编译。U 盘启动后访问 `192.168.1.1`，在 LuCI 中安装本项目基于 Snapshot 的正式固件。
+HomeWRK 临时镜像使用同版本的 ImmortalWrt 官方原版，不重新编译。U 盘启动后访问 `192.168.1.1`，在 LuCI 中安装本项目的正式固件。
 
 **首次安装：[Linksys 刷机教程](linksys-first-flash.md)。MX4200v1/v2、MX4300 从原厂后台刷入 `factory.bin`，再经 LuCI 升级 `sysupgrade.bin`；HomeWRK 拆机连接 TTL，通过 U 盘启动 `initramfs-uImage.itb`，再经 LuCI 后台升级 `sysupgrade.bin`。**
 
@@ -59,7 +59,5 @@ Aurora 主题和配置插件使用 [Aurora 项目的签名 APK](https://github.c
 若首次启动未能识别预期的三频布局，系统会保留原生配置；之后请在 LuCI 手动调整，不会在后续重启时覆盖已保存的设置。
 
 ## 构建与发布
-
-正式固件包含三项 [ath11k 回移补丁](scripts/ath11k-patches/README.md)，分别处理 RX 缓冲页滞留、802.11s Mesh 互通和同一 radio 多 BSS 重复 peer 防护。HomeWRK 临时启动镜像不受影响。
 
 每天香港时间 06:00 自动构建，也可手动运行 [Actions](https://github.com/yahuisme/mx4200-immortalwrt/actions/workflows/MX4200.yml)。每次构建四个机型，按 MX4200、MX4300 两组发布，每组保留最近一期构建。

@@ -50,10 +50,19 @@ def without_comments(text):
 
 path, text = read('feeds/luci/modules/luci-mod-system/htdocs/luci-static/resources/view/system/flash.js')
 active = without_comments(text)
-for indent, prefix in ((2, ''), (4, 'window.location.host, '), (3, 'window.location.host, ')):
+for indent, prefix in ((2, ''), (4, 'window.location.host, ')):
     old = '\t' * indent + f"ui.awaitReconnect({prefix}'192.168.1.1', 'immortalwrt.lan');"
-    # The three anchors are distinct whole lines; replacing one cannot shift the others.
     text = replace_line(text, old, old.replace('192.168.1.1', ip), 'flash.js reconnect', active)
+# Stable's upgrade-without-config branch reconnects only to the new defaults.
+# Later LuCI also tries the old host; preserve either native argument list.
+anchors = ["\t\t\tui.awaitReconnect(" + prefix + "'192.168.1.1', 'immortalwrt.lan');"
+           for prefix in ('', 'window.location.host, ')]
+present = [old for old in anchors if any(line in (old, old.replace('192.168.1.1', ip))
+                                        for line in active.splitlines())]
+if len(present) != 1:
+    raise SystemExit('Unsupported source boundary: flash.js reconnect')
+old = present[0]
+text = replace_line(text, old, old.replace('192.168.1.1', ip), 'flash.js reconnect', active)
 updates[path] = text
 
 # Keep the native menu package-owned and change only its intended field.
