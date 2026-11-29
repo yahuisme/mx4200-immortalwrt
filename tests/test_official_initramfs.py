@@ -95,6 +95,28 @@ class ResolveTests(unittest.TestCase):
             self.resolve_pages({official.RELEASES: b'<a href="27.02-SNAPSHOT/">snapshot</a>'
                                 b'<a href="27.02.0-rc1/">rc</a>'})
 
+    def test_partial_http_index_cannot_select_an_older_stable(self):
+        older, profile = metadata('25.12.2')
+        prefix = b'<a href="25.12.2/">old</a>'
+        full = prefix + b'<a href="27.02.10/">new</a>'
+        pages = pages_for(older, profile)
+        wire = (f'HTTP/1.1 206 Partial Content\r\nContent-Length: {len(prefix)}\r\n'
+                f'Content-Range: bytes 0-{len(prefix) - 1}/{len(full)}\r\n\r\n'.encode() + prefix)
+
+        def fetch(url, **kwargs):
+            if url != official.RELEASES:
+                return io.BytesIO(pages[url])
+            connection = Mock()
+            connection.makefile.return_value = io.BytesIO(wire)
+            response = http.client.HTTPResponse(connection)
+            response.begin()
+            return response
+
+        with patch('urllib.request.urlopen', side_effect=fetch) as request:
+            with self.assertRaisesRegex(ValueError, 'Expected complete HTTP 200 metadata.*206'):
+                official.resolve()
+        self.assertEqual([call.args[0] for call in request.call_args_list], [official.RELEASES])
+
     def test_latest_missing_target_never_falls_back(self):
         requested = []
         def fetch(url, **kwargs):

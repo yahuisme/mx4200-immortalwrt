@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_PACKAGES = ('luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box')
@@ -297,6 +298,27 @@ class ExternalPackageTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'Unsupported upstream assembly boundary'):
                         run(root)
                     self.assertEqual(before, self.tree(root))
+
+    def test_snapshot_requires_applied_assembly_before_refresh(self):
+        module = helper()
+        for source in (fixture(self, 'MX_APK_SOURCE_FIXTURE'), ROOT / 'tests/fixtures/stable-apk-source'):
+            with self.subTest(source=source.name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                initialize(root, source)
+                provenance = root / '.external-packages/provenance.json'
+                provenance.parent.mkdir(exist_ok=True)
+                provenance.write_text('previous evidence\n')
+                # Restoring one native file leaves the Make refresh hook active
+                # but removes the APK trust and repository wiring it relies on.
+                recipe = root / 'include/rootfs.mk'
+                recipe.write_bytes((source / 'include/rootfs.mk').read_bytes())
+                before = self.tree(root)
+                module.preflight(root)  # Recognized input can still be prepared.
+                with patch.object(module, 'download', side_effect=AssertionError('refresh started')) as download:
+                    with self.assertRaisesRegex(ValueError, 'External APK assembly is not prepared: include/rootfs.mk'):
+                        module.snapshot(root, root / 'must-not-execute-apk')
+                    download.assert_not_called()
+                self.assertEqual(before, self.tree(root))
 
     def test_native_snapshot_make_cache_and_isolated_root(self):
         """Execute native install/key/copy rules with harmless APK boundaries."""

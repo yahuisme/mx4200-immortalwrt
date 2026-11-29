@@ -55,6 +55,10 @@ def _retry(operation: Callable[[], Result]) -> Result:
 def _metadata(url):
     def fetch():
         with urllib.request.urlopen(url, timeout=30) as response:
+            # The metadata request has no Range header. A complete 206 body
+            # can still omit newer entries from the release index.
+            if isinstance(response, http.client.HTTPResponse) and response.status != 200:
+                raise ValueError(f'Expected complete HTTP 200 metadata, got {response.status}: {url}')
             data = response.read(8 * 1024 * 1024 + 1)
             if len(data) > 8 * 1024 * 1024:
                 raise ValueError('Official metadata exceeds size limit')

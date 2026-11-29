@@ -62,9 +62,8 @@ def reviewed_version(root, config):
     return version[1]
 
 
-def assembly_updates(root, version):
+def assembly_updates(root, version, texts):
     """Stage every replacement in memory; unsupported sources cannot partially write."""
-    texts = {name: (root / name).read_text() for name in ('include/rootfs.mk', 'package/Makefile', 'include/image.mk')}
     if version == 'SNAPSHOT':
         return snapshot_assembly_updates(root, texts)
     common = texts['package/Makefile']
@@ -175,17 +174,25 @@ def snapshot_assembly_updates(root, texts):
     return texts
 
 
-def reviewed_assembly(root, *, resolved=False):
+def reviewed_assembly(root, *, installing=False):
     config_path = root / '.config'
-    config = config_path.read_text() if resolved or config_path.exists() else ''
+    config = config_path.read_text() if installing or config_path.exists() else ''
     version = reviewed_version(root, config)
     for symbol, expected in (('USE_APK', 'y'), ('TARGET_ARCH_PACKAGES', f'"{ARCH}"')):
         values = re.findall(rf'^(?:CONFIG_{symbol}=(.*)|# CONFIG_{symbol} is not set)$', config, re.M)
         # The recipe fragment can omit native defaults before defconfig. Reject
         # explicit incompatibility now and require both resolved values at install.
-        if values != [expected] and (resolved or values):
+        if values != [expected] and (installing or values):
             raise ValueError('External APK feeds require APK and ' + ARCH)
-    return version, assembly_updates(root, version)
+    texts = {name: (root / name).read_text() for name in ('include/rootfs.mk', 'package/Makefile', 'include/image.mk')}
+    updates = assembly_updates(root, version, texts.copy())
+    if installing:
+        # Recognized pristine recipes are safe to prepare, but not to refresh
+        # from: all assembly changes must already be in place before writes.
+        for name, updated in updates.items():
+            if updated != texts[name]:
+                raise ValueError('External APK assembly is not prepared: ' + name)
+    return version, updates
 
 
 def preflight(root):
@@ -225,7 +232,7 @@ def digest(path):
 def snapshot(root, apk, repositories=None):
     root, apk = Path(root).resolve(), str(Path(apk).resolve())
     repositories = repositories or REPOSITORIES
-    version, _ = reviewed_assembly(root, resolved=True)  # Recheck before refreshing provenance.
+    version, _ = reviewed_assembly(root, installing=True)  # Recheck before refreshing provenance.
     destination = root / '.external-packages'
     destination.mkdir(exist_ok=True)
     # No valid provenance survives a failed refresh or a truncated download.
