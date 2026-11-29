@@ -10,6 +10,7 @@ from test_cache_workflow import STEPS, step, render, render_env
 import test_release_safety as release
 from test_cache_workflow import ROOT
 from test_cache_helper import GH, entry
+from test_dual_publish import is_delete
 from test_record_collection import prepare
 READBACK = """
     from urllib.parse import unquote
@@ -68,8 +69,6 @@ elif a == ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_page
     tags=[c[c.index('create')+1] for c in s['calls'] if c[:2] == ['release', 'create']]
     rows=[dict(id=i, tag_name=tag, draft=False, prerelease=False, published_at='2026-01-01T00:00:00Z') for i, tag in enumerate(tags, 1)]
     p.write_text(json.dumps(s)); print(json.dumps([rows])); sys.exit(0)
-elif a[:2] == ['release', 'delete']:
-    p.write_text(json.dumps(s)); sys.exit(0)
 elif a == ['api', '--paginate'""")
             (base / 'gh').write_text(gh)
             (base / 'gh').chmod(0o755)
@@ -292,7 +291,7 @@ export -f make docker_exec sudo python3 git official_download
                     self.assertEqual(outcomes['Compile firmware'], 'success', log)
                     self.assertEqual(outcomes['Validate and stage firmware'], 'failure', log)
                     self.assertIn('fixture download unavailable', log)
-                    self.assertFalse(any(c[:2] == ['release', 'delete'] for c in inventory['calls']), log)
+                    self.assertFalse(any(map(is_delete, inventory['calls'])), log)
                     self.assertNotIn('ModuleNotFoundError', log)
                 if fault in ('none', 'publish', 'metadata', 'upload'):
                     self.assertEqual({item['key'] for item in inventory['entries']},

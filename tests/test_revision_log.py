@@ -11,7 +11,7 @@ from test_fetch_failure import resolver_boundary, stable_history, STABLE_REVISIO
 class RevisionLogTests(unittest.TestCase):
     def test_nested_prepare_logs_and_failures(self):
         block = render(step('inputs')['run'], {})
-        for phase in ('', 'resolver', 'fetch', 'git-access', 'feed-revision', 'link-bin', 'link-dl', 'update', 'install', 'custom', 'go-floor', 'defconfig', 'defaults'):
+        for phase in ('', 'resolver', 'fetch', 'git-access', 'feed-revision', 'feed-root', 'link-bin', 'link-dl', 'update', 'install', 'custom', 'go-floor', 'defconfig', 'defaults'):
             with self.subTest(phase=phase), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 source = base / 'source'
@@ -35,7 +35,11 @@ class RevisionLogTests(unittest.TestCase):
                 feeds = source / 'scripts/feeds'
                 feeds.write_text('#!/bin/bash\nprintf "feeds %s\\n" "$*" >> "$LOG"\n'
                                  '[ "$1" != "$FAIL" ] || exit 19\n'
-                                 'if [ "$1" = update ]; then mkdir -p feeds; command git clone -q "$FEED_REMOTE" feeds/luci; fi\n')
+                                 'if [ "$1" = update ]; then\n'
+                                 '  mkdir -p feeds\n'
+                                 '  if [ "$FAIL" = feed-root ]; then mkdir -p feeds/luci/.git;\n'
+                                 '  else command git clone -q "$FEED_REMOTE" feeds/luci; fi\n'
+                                 'fi\n')
                 feeds.chmod(0o755)
                 commit(source, 'prepared stable fixture')
                 git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
@@ -90,8 +94,10 @@ class RevisionLogTests(unittest.TestCase):
                 phase_block = block.replace('/build-record/', str(base / 'build-record') + '/')
                 result = subprocess.run(['bash', '-eo', 'pipefail', '-c', stub + phase_block],
                                         cwd=base, env=env, text=True, capture_output=True)
-                expected = 23 if phase == 'resolver' else (1 if phase in ('update', 'install') else (19 if phase else 0))
+                expected = 23 if phase == 'resolver' else (1 if phase in ('update', 'install', 'feed-root') else (19 if phase else 0))
                 self.assertEqual(result.returncode, expected, result.stderr)
+                if phase == 'feed-root':
+                    self.assertIn('Invalid feed checkout: feeds/luci', result.stdout)
                 calls = (base / 'calls').read_text()
                 if phase.startswith('link-'):
                     self.assertNotIn('feeds update', calls)

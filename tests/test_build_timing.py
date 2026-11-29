@@ -16,16 +16,18 @@ class BuildTimingTests(unittest.TestCase):
         item = next(s for s in workflow['jobs']['build']['steps']
                     if s.get('name') == 'Compile firmware')
         block = item['run']
-        for hot, pre, main, fallback, stats in (
-                (False, 0, 0, 0, 0), (True, 0, 0, 0, 0),
-                (False, 17, 0, 0, 0), (False, 0, 7, 0, 0),
-                (True, 0, 7, 23, 31), (True, 0, 0, 0, 31)):
-            with self.subTest(hot=hot, pre=pre, main=main, fallback=fallback, stats=stats), tempfile.TemporaryDirectory() as tmp:
+        for hot, pre, main, fallback, stats, reset in (
+                (False, 0, 0, 0, 0, 0), (True, 0, 0, 0, 0, 0),
+                (False, 17, 0, 0, 0, 0), (False, 0, 7, 0, 0, 0),
+                (True, 0, 7, 23, 31, 31), (True, 0, 0, 0, 31, 0),
+                (True, 0, 0, 0, 0, 31)):
+            with self.subTest(hot=hot, pre=pre, main=main, fallback=fallback, stats=stats, reset=reset), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 cc = root / 'staging_dir/host/bin/ccache'
                 cc.parent.mkdir(parents=True)
                 stub = root / 'ccache-stub'
-                stub.write_text('#!/bin/bash\n[[ "$*" != *-sz ]] || exit "$STATS"\n')
+                stub.write_text('#!/bin/bash\ncase "$*" in\n'
+                                '*--zero-stats) exit "$RESET";;\n*-sz) exit "$STATS";;\nesac\n')
                 stub.chmod(0o755)
                 if hot:
                     cc.write_bytes(stub.read_bytes())
@@ -35,7 +37,7 @@ class BuildTimingTests(unittest.TestCase):
                           'steps.tb_inputs.outputs.key': 'tb-fixture'}
                 env = dict(os.environ, **render_env(item, values), DK_OPENWRT=tmp,
                            PRE=str(pre), MAIN=str(main), FALLBACK=str(fallback),
-                           STATS=str(stats), STUB=str(stub), CALLS=str(root/'calls'))
+                           STATS=str(stats), RESET=str(reset), STUB=str(stub), CALLS=str(root/'calls'))
                 prefix = '''
                 docker_exec() { shift; "$@"; }
                 nproc() { printf '4\n'; }
@@ -55,6 +57,8 @@ class BuildTimingTests(unittest.TestCase):
                                         env=env, text=True, capture_output=True)
                 expected = pre or (fallback if main else 0)
                 self.assertEqual(result.returncode, expected, result.stderr)
+                if reset:
+                    self.assertIn('Unable to reset ccache statistics', result.stdout)
                 calls = (root/'calls').read_text().splitlines()
                 self.assertEqual(any(call.startswith('tools/ccache/compile') for call in calls), not hot)
                 self.assertRegex(result.stdout, rf'Build timing: bootstrap=[0-9]+s status={pre}')

@@ -4,8 +4,8 @@ The digest-locked fixture contains complete package-source menu files at exact
 Git revisions, not firmware overlays. See installed_rootfs for opt-in single
 or four-device extracted root checks, including all actual menu siblings.
 Installed checks also require MX_MENU_RECORD=<matching build-record/build.json>;
-the full recorded LuCI SHA selects a reviewed baseline, cross-checked against
-the installed luci-base version. No expected bytes come from installed menus.
+the recorded LuCI and custom source SHAs select a reviewed stable baseline,
+cross-checked against installed luci-base. No expected bytes come from installed menus.
 """
 import copy
 import hashlib
@@ -27,9 +27,13 @@ SNAPSHOT_LUCI = '319f7c96e3530246cf91cfdd9bacb3fa44dc3a4e'
 SAME_SNAPSHOT_MENUS = ('6839c87b4da0e8274ab6c0948e688c26447c1547',
                        'ce90a8b0f85bbcaf62c0cebc8f8cb20bc8822007')
 # These custom revisions retain HomeProxy menu blob 9892a9b979c1b4b638ef2fc78f0a77444500da0d.
+REVIEWED_STABLE_CUSTOMS = frozenset(('2986de09c7e040aed6e3e626e341b197756f8bc4',
+                                    'd489a48fa7ed64d4df4adea4c3d814166838caa2',
+                                    '0910425e50a9caaf60073b80acd8bde404a118e7'))
 REVIEWED_SNAPSHOT_CUSTOMS = frozenset((SAME_SNAPSHOT_MENUS[1],
                                       '20f87966042a8bd3706c9f9eb1c3061797b3f86c',
-                                      '1d43ae8db0e7c96321bb5d5f6461f816f73c6884'))
+                                      '1d43ae8db0e7c96321bb5d5f6461f816f73c6884',
+                                      'ca873695338185df91d3b1a85dc520410ce1031f'))
 BASELINES = {
     STABLE_LUCI: ('services-menu-contract.json',
                   '1265f37428e8d8c100d57322f5b8199d67f7e2f1855f6275183d11e19f462e40'),
@@ -79,12 +83,14 @@ def installed_source(root, record=None):
                                   'https://github.com/immortalwrt/luci.git'), 'Nonofficial LuCI source'
     revision = luci[0].get('sha')
     baseline = revision
-    if revision == SAME_SNAPSHOT_MENUS[0]:
+    if revision in (STABLE_LUCI, SAME_SNAPSHOT_MENUS[0]):
+        reviewed = REVIEWED_STABLE_CUSTOMS if revision == STABLE_LUCI else REVIEWED_SNAPSHOT_CUSTOMS
         custom = [row for row in record.get('custom_sources', [])
                   if row.get('name') == 'custom/yahuisme/packages']
         assert (len(custom) == 1 and custom[0].get('url') == 'https://github.com/yahuisme/packages.git'
-                and custom[0].get('sha') in REVIEWED_SNAPSHOT_CUSTOMS), (
+                and custom[0].get('sha') in reviewed), (
             'Unreviewed HomeProxy menu source')
+    if revision == SAME_SNAPSHOT_MENUS[0]:
         baseline = SNAPSHOT_LUCI
     source = source_menus(baseline)
     # Package identity is only a cross-check, never a source of expected menu bytes.
@@ -214,6 +220,10 @@ class MenuOrderTests(unittest.TestCase):
             record = {'feeds': [{'name': 'feed/luci',
                                  'url': 'https://github.com/immortalwrt/luci.git',
                                  'sha': revision}]}
+            if revision == STABLE_LUCI:
+                record['custom_sources'] = [{'name': 'custom/yahuisme/packages',
+                                             'url': 'https://github.com/yahuisme/packages.git',
+                                             'sha': '2986de09c7e040aed6e3e626e341b197756f8bc4'}]
             with tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 database = root / 'lib/apk/db/installed'
@@ -239,6 +249,28 @@ class MenuOrderTests(unittest.TestCase):
                 database.write_text('P:other\nV:1\n\n')
                 with self.assertRaisesRegex(AssertionError, 'luci-base'):
                     installed_source(root, record)
+
+    def test_stable_baseline_requires_matching_recorded_homeproxy_source(self):
+        record = {'feeds': [{'name': 'feed/luci', 'url': 'https://github.com/immortalwrt/luci.git',
+                             'sha': STABLE_LUCI}]}
+        current = '2986de09c7e040aed6e3e626e341b197756f8bc4'
+        row = {'name': 'custom/yahuisme/packages', 'url': 'https://github.com/yahuisme/packages.git',
+               'sha': current}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db = root / 'lib/apk/db/installed'
+            db.parent.mkdir(parents=True)
+            db.write_text(f'P:luci-base\nV:26.309.25350~{STABLE_LUCI[:7]}\n\n')
+            for sha in (current, 'd489a48fa7ed64d4df4adea4c3d814166838caa2',
+                        '0910425e50a9caaf60073b80acd8bde404a118e7'):
+                self.assertEqual(installed_source(root, dict(record, custom_sources=[dict(row, sha=sha)])),
+                                 source_menus(STABLE_LUCI))
+            for invalid in (record, dict(record, custom_sources=[]), dict(record, custom_sources=[row, row]),
+                            *(dict(record, custom_sources=[dict(row, **change)]) for change in
+                              (dict(sha='0' * 40), dict(sha=current[:7]), dict(url='https://example.org/packages.git'),
+                               dict(name='custom/other/packages')))):
+                with self.subTest(record=invalid), self.assertRaisesRegex(AssertionError, 'Unreviewed HomeProxy menu source'):
+                    installed_source(root, invalid)
 
     def test_equivalent_snapshot_baseline_requires_both_recorded_sources(self):
         luci, custom = SAME_SNAPSHOT_MENUS
@@ -273,6 +305,9 @@ class MenuOrderTests(unittest.TestCase):
             older = dict(record, custom_sources=[dict(record['custom_sources'][0],
                          sha='20f87966042a8bd3706c9f9eb1c3061797b3f86c')])
             self.assertEqual(installed_source(root, older), source_menus(SNAPSHOT_LUCI))
+            archived = dict(record, custom_sources=[dict(record['custom_sources'][0],
+                            sha='ca873695338185df91d3b1a85dc520410ce1031f')])
+            self.assertEqual(installed_source(root, archived), source_menus(SNAPSHOT_LUCI))
             for sources in ([], record['custom_sources'] * 2,
                             [record['custom_sources'][0], dict(record['custom_sources'][0],
                                                               url='https://example.org/packages.git')],

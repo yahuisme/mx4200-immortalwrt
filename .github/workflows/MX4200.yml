@@ -114,6 +114,8 @@ jobs:
           printf "Source %s/%s: %s\n" "$REPO_URL" "$SOURCE_TAG" "$revision"
           for feed in feeds/*; do
             [ -e "$feed/.git" ] || continue
+            feed_root=$(git -C "$feed" rev-parse --show-toplevel)
+            [[ "$feed_root" = "$(realpath -- "$feed")" ]] || { echo "::error::Invalid feed checkout: $feed"; exit 1; }
             revision=$(git -C "$feed" rev-parse --verify HEAD)
             printf "Feed %s: %s\n" "${feed##*/}" "$revision"
           done
@@ -210,7 +212,9 @@ jobs:
               echo "::warning::Bootstrap snapshot unavailable; firmware compilation continues."
             fi
           fi
-          $CCACHE -d /ghcache --zero-stats
+          if ! "$CCACHE" -d /ghcache --zero-stats; then
+            echo "::warning::Unable to reset ccache statistics; firmware compilation continues."
+          fi
           trap "$CCACHE -d /ghcache -sz ||:" EXIT
           started=$SECONDS
           status=0
@@ -473,13 +477,21 @@ jobs:
         # Plan retention for both verified groups from the same inventory.
         current_main
         if releases=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100") &&
-          old_tags=$(python3 scripts/release_retention.py "${tags[mx4200]}" "${tags[mx4300-homewrk]}" \
+          old_releases=$(python3 scripts/release_retention.py "${tags[mx4200]}" "${tags[mx4300-homewrk]}" \
             "${release_ids[mx4200]}" "${release_ids[mx4300-homewrk]}" <<< "$releases"); then
-          while IFS= read -r tag; do
-            [ -n "$tag" ] || continue
+          while IFS=$'\t' read -r id tag published; do
+            [ -n "$id" ] || continue
+            endpoint="repos/$GITHUB_REPOSITORY/releases/$id"
+            if ! release=$(gh api "$endpoint") ||
+              ! python3 scripts/release_retention.py verify "$id" "$tag" "$published" <<< "$release"; then
+              echo "::warning::Release $tag (ID $id) could not be reverified; retaining it"
+              continue
+            fi
             current_main
-            gh release delete "$tag" --cleanup-tag -y || echo "::warning::Failed to delete release $tag"
-          done <<< "$old_tags"
+            # Use the same ID even if the tag has since been reused. Leave all
+            # Git tags intact: deleting a tag is a separate, unconditional write.
+            gh api --method DELETE "$endpoint" || echo "::warning::Failed to delete release $tag (ID $id)"
+          done <<< "$old_releases"
         else
           echo '::warning::Release inventory unavailable or inconsistent; retaining both groups'
         fi

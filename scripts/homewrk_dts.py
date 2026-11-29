@@ -12,6 +12,20 @@ GUARD = '''
 	};
 '''
 
+QUOTED = r'"(?:\\.|[^"\\])*"'
+
+
+def node_references(active, names):
+    # Count reopenings and /delete-node/ statements, not phandle values or
+    # mentions in strings. Reopenings need not start on a new line.
+    return [m for m in re.finditer(QUOTED + rf'|(/delete-node/\s+)?&({names})\s*(\{{|;)', active)
+            if m[2] and (m[1] or m[3] == '{')]
+
+
+def properties(block, name):
+    return [m[1].strip() for m in re.finditer(
+        QUOTED + rf'|(?<![\w-]){name}\s*=\s*((?:{QUOTED}|[^";])*)\s*;', block) if m[1] is not None]
+
 
 def mask_comments(source):
     """Hide DTS comments, retaining quoted bytes and source offsets/newlines."""
@@ -92,9 +106,10 @@ def prepare(root):
             source = (source[:end] + f'\tnvmem-cells = <&mac_address {increment}>;\n'
                       '\tnvmem-cell-names = "mac-address";\n' + source[end:])
     active = mask_comments(source)
-    if active.count(ANCHOR) != 1:
+    controller = node_references(active, 'qpic_nand')
+    if len(controller) != 1 or controller[0][1] or not active.startswith(ANCHOR, controller[0].start()):
         raise ValueError('HomeWRK NAND controller changed; review MAC protection')
-    anchor_end = active.index(ANCHOR) + len(ANCHOR)
+    anchor_end = controller[0].start() + len(ANCHOR)
     before_nand = active[anchor_end:].split('\n\tnand@0 {', 1)
     if len(before_nand) != 2:
         raise ValueError('HomeWRK NAND node changed; review MAC protection')
@@ -116,21 +131,21 @@ def prepare(root):
                     r'nvmem-layout\s*\{\s*compatible = "ascii-eq-delim-env";\s*'
                     r'mac_address: mac_address\s*\{\s*compatible = "mac-base";\s*'
                     r'#nvmem-cell-cells = <1>;\s*\};\s*\};\s*\};')
-    if (not re.match(cell_pattern, nand[partition.end():]) or
+    if (not re.match(cell_pattern, nand[partition.end():]) or node_references(active, 'mac_address') or
             active.count('mac_address: mac_address {') != 1):
         raise ValueError('HomeWRK factory MAC cell changed; review MAC protection')
-    # DTS may reopen a labeled node on the same line as a previous statement.
-    # Skip quoted strings; their literal text is not a node reference.
-    references = [m for m in re.finditer(r'"(?:\\.|[^"\\])*"|&(dp|swport)([2-5])\s*\{', active)
-                  if m[1] is not None]
-    prefix = 'dp' if any(m[1] == 'dp' and m[2] == '2' for m in references) else 'swport'
+    references = node_references(active, r'(?:dp|swport)[2-5]')
+    prefix = 'dp' if any(m[2] == 'dp2' for m in references) else 'swport'
     for port, label, offset in ((2, 'wan', 0), (3, 'lan3', 1), (4, 'lan2', 1), (5, 'lan1', 1)):
-        openings = [m for m in references if m[2] == str(port)]
-        block = (re.compile(r'([^{}]*)\}\s*;').match(active, openings[0].end())
-                 if len(openings) == 1 and openings[0][1] == prefix else None)
-        if (block is None or block[1].count(f'label = "{label}";') != 1 or
-                re.findall(r'nvmem-cells\s*=([^;]*);', block[1]) != [f' <&mac_address {offset}>'] or
-                re.findall(r'nvmem-cell-names\s*=([^;]*);', block[1]) != [' "mac-address"']):
+        matches = [m for m in references if m[2].endswith(str(port))]
+        block = (re.match(r'([^{}]*)\}\s*;', active[matches[0].end():])
+                 if len(matches) == 1 and matches[0].groups() == (None, f'{prefix}{port}', '{') else None)
+        status, phy = (['"okay"'], [f'<&qca8075_{port - 1}>']) if prefix == 'dp' else ([], [])
+        if (block is None or '/delete-property/' in block[1] or
+                properties(block[1], 'status') != status or properties(block[1], 'phy-handle') != phy or
+                properties(block[1], 'label') != [f'"{label}"'] or
+                properties(block[1], 'nvmem-cells') != [f'<&mac_address {offset}>'] or
+                properties(block[1], 'nvmem-cell-names') != ['"mac-address"']):
             raise ValueError('HomeWRK Ethernet MAC mapping changed; review MAC protection')
     if not guard:
         source = source[:anchor_end] + GUARD + source[anchor_end:]

@@ -297,6 +297,41 @@ class HomewrkDtsTests(unittest.TestCase):
                             prepare(tmp)
                         self.assertEqual(path.read_text(), changed)
 
+    def test_port_activation_phy_and_nand_reopen_cannot_bypass_the_mac_guard(self):
+        from scripts.homewrk_dts import GUARD, prepare
+        for stable in (True, False):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / (Path('target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq8174-homewrk.dts')
+                                    if stable else DTS)
+                path.parent.mkdir(parents=True)
+                path.write_bytes((FIXTURE.with_name('stable-homewrk.dts') if stable else FIXTURE).read_bytes())
+                prepare(tmp)
+                prepared = path.read_text()
+                prepare(tmp)
+                self.assertEqual(path.read_text(), prepared)
+                prefix = 'dp' if stable else 'swport'
+                for source in (prepared, prepared.replace(GUARD, '', 1)):
+                    wan = f'&{prefix}2 {{\n'
+                    disabled = (source.replace(wan + '\tstatus = "okay";', wan + '\tstatus = "disabled";', 1)
+                                if stable else source.replace(wan, wan + '\tstatus = "disabled";\n', 1))
+                    wrong_phy = (source.replace('phy-handle = <&qca8075_1>;', 'phy-handle = <&qca8075_2>;', 1)
+                                 if stable else source.replace(wan, wan + '\tphy-handle = <&qca8075_2>;\n', 1))
+                    nand = 'nand@0 { partitions { /delete-node/ partition-devinfo; }; };'
+                    for changed, diagnostic in ((disabled, 'Ethernet MAC mapping changed'),
+                                                (wrong_phy, 'Ethernet MAC mapping changed'),
+                                                (source.rstrip() + ' &qpic_nand { ' + nand + ' };\n',
+                                                 'NAND controller changed'),
+                                                (source + '/delete-node/ &qpic_nand;\n', 'NAND controller changed'),
+                                                (source + '/delete-node/ &mac_address;\n', 'factory MAC cell changed')):
+                        with self.subTest(stable=stable, guarded=GUARD in source, changed=diagnostic):
+                            self.assertNotEqual(changed, source)
+                            path.write_text(changed)
+                            mtime = path.stat().st_mtime_ns
+                            with self.assertRaisesRegex(ValueError, diagnostic):
+                                prepare(tmp)
+                            self.assertEqual(path.read_text(), changed)
+                            self.assertEqual(path.stat().st_mtime_ns, mtime)
+
     def test_port_is_not_reopened_after_the_reviewed_mac_mapping(self):
         from scripts.homewrk_dts import prepare
         for layout in ('stable', 'newer'):

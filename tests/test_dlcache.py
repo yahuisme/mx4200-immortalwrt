@@ -152,16 +152,15 @@ class DownloadCacheTests(unittest.TestCase):
         self.assertTrue(self.dl.is_dir())
         self.assertEqual(list(self.dl.iterdir()), [])
 
-    def test_prepare_unrecordable_state_leaves_cold_input_and_no_save(self):
+    def test_prepare_unrecordable_state_preserves_healthy_input_and_disables_save(self):
         source = self.dl / 'source.tar'
         source.write_bytes(b'warm input')
         self.state.mkdir()
         result = subprocess.run([sys.executable, str(HELPER), 'prepare', str(self.dl), str(self.state)],
                                 text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('snapshot unavailable', result.stderr)
-        self.assertEqual(list(self.dl.iterdir()), [])
-        source.write_bytes(b'new upstream download')
+        self.assertEqual(source.read_bytes(), b'warm input')
+        self.assertIn('save disabled', result.stderr)
         self.assertEqual(self.run_helper('check', ''), 'save=false')
 
     def test_failed_recovery_propagates_cleanup_error_and_invalidates_old_state(self):

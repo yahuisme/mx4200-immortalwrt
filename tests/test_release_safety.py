@@ -231,7 +231,7 @@ python3() {
                 self.assertFalse(list((base / 'firmware').glob('*/title.txt')))
 
     def test_own_main_freshness_before_create_and_prune(self):
-        from test_dual_publish import OLD_MX4200, OLD_MX4300, replay, staged_fixture
+        from test_dual_publish import is_delete, release_delete, replay, staged_fixture
         cases=('fresh','annotated','stale','error','empty','malformed','advance','recheck-error',
                'create-error','verify-error','title-error','tag-error','tag-ref-error')
         for case in cases:
@@ -240,7 +240,7 @@ python3() {
                 result,calls=replay(base,pages,case)
                 gates=[a for a in calls if a[0]=='api' and a[1].endswith('/git/ref/heads/main')]
                 creates=[a for a in calls if a[:2]==['release','create']]
-                deletes=[a for a in calls if a[:2]==['release','delete']]
+                deletes=[a for a in calls if is_delete(a)]
                 self.assertEqual(result.returncode==0,case in ('fresh','annotated','stale','advance'),result.stderr)
                 self.assertEqual(len(creates),2 if case in ('fresh','annotated','advance','recheck-error') else
                                  0 if case in ('stale','error','empty','malformed') else 1)
@@ -250,7 +250,7 @@ python3() {
                 tag_refs=[a for a in calls if a[0]=='api' and '/git/ref/tags/' in a[1]]
                 self.assertEqual(len(tag_refs),2 if case in ('fresh','annotated','advance','recheck-error') else
                                  1 if case in ('tag-error','tag-ref-error') else 0)
-                self.assertEqual([a[2] for a in deletes],
-                                 [OLD_MX4200, OLD_MX4300]
+                self.assertEqual(deletes,
+                                 [release_delete(2), release_delete(4)]
                                  if case in ('fresh','annotated') else [])
                 self.assertTrue(all('immortalwrt/immortalwrt' not in ' '.join(a) for a in calls))

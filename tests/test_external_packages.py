@@ -176,6 +176,7 @@ class ExternalPackageTests(unittest.TestCase):
             ('package/Makefile', '$(curdir)/index: FORCE', 'define rootfs_cache_key\nendef\n$(curdir)/index: FORCE'),
             ('package/Makefile', '"kernel=$(shell cat $(STAGING_DIR)/kernel.version)"', '"kernel=changed"'),
             ('include/image.mk', '$(call apk,$(mkfs_cur_target_dir)) --no-scripts', '$(call changed_apk,$(mkfs_cur_target_dir)) --no-scripts'),
+            ('include/image.mk', 'ROOTFS_ID/$(1) :=', 'UNREVIEWED_ROOTFS_ID/$(1) :='),
         )
         for name, old, new in mutations:
             for operation in ('preflight', 'prepare', 'snapshot'):
@@ -253,7 +254,8 @@ class ExternalPackageTests(unittest.TestCase):
             devices = (root / 'include/image.mk').read_text()
             self.assertIn('$(call apk,$(mkfs_cur_target_dir))', devices)
             self.assertIn('$(call prepare_rootfs,$(mkfs_cur_target_dir)', devices)
-            self.assertEqual(devices, (source / 'include/image.mk').read_text())
+            gate = next(line for line in devices.splitlines(True) if 'verify-advanced-reboot' in line)
+            self.assertEqual(devices.replace(gate, '', 1), (source / 'include/image.mk').read_text())
             self.assertNotIn('file://', (root / 'files/etc/apk/repositories.d/customfeeds.list').read_text())
             before = self.tree(root)
             helper().prepare(root)
@@ -449,6 +451,95 @@ class ExternalPackageTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('HomeWRK Advanced Reboot menu route', result.stderr)
             result = run('target-dir-unknown')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Unknown Advanced Reboot device scope', result.stderr)
+
+    def test_native_stable_device_rule_rejects_final_advanced_reboot_residue(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.copy_source(root)
+            helper().prepare(root)
+            image = (root / 'include/image.mk').read_text().replace(
+                '/cache-scripts/external_packages.py', str(ROOT / 'scripts/external_packages.py'))
+            # Use native profile -> package hash -> target stem -> root path.
+            mkfs = image[image.index('target_params = '):image.index('\nKDIR=')]
+            device = image[image.index('mkfs_packages = '):image.index('\n$(KDIR)/root.%:')]
+            mapping = image[image.index('define merge_packages\n'):image.index('\ndefine Device/Check\n')]
+            apps = 'luci-app-advanced-reboot luci-i18n-advanced-reboot-zh-cn'
+            menu = 'usr/share/luci/menu.d/luci-app-advanced-reboot.json'
+            common = root / 'root.orig-test'
+            base_db = 'P:base-files\nV:1\n\n'
+            db = common / 'lib/apk/db/installed'
+            db.parent.mkdir(parents=True)
+            db.write_text(base_db + ''.join(f'P:{pkg}\nV:1\n\n' for pkg in apps.split()))
+            (root / 'without-advanced').write_text(base_db)
+            for name in (menu, 'usr/share/rpcd/acl.d/luci-app-advanced-reboot.json',
+                         'www/luci-static/resources/view/system/advanced-reboot.js',
+                         'usr/lib/lua/luci/i18n/advanced-reboot.zh-cn.lmo'):
+                path = common / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('{}\n')
+            apk = root / 'apk'
+            apk.write_text('#!/bin/sh\n'
+                           'case " $* " in\n'
+                           '  *" del "*) echo del >> calls; [ "$FAIL_DEL" != yes ] || exit 9;\n'
+                           '    cp without-advanced "$1/lib/apk/db/installed" &&\n'
+                           '    find "$1" -name "*advanced-reboot*" -type f -delete;;\n'
+                           '  *" add "*) echo add >> calls;;\n'
+                           '  *) exit 2;;\nesac\n')
+            apk.chmod(0o755)
+            native_rootfs = (root / 'include/rootfs.mk').read_text()
+            overlay = native_rootfs[native_rootfs.index('define prepare_rootfs\n'):
+                                   native_rootfs.index('\t@mkdir -p $(1)/etc/rc.d')]
+            (root / 'harness.mk').write_text(
+                f'TOPDIR:={root}\nKDIR:={root}\nTARGET_DIR_ORIG:=root.orig-test\n'
+                'CONFIG_USE_APK:=y\nCP:=cp -a\nMKHASH:=./hash\nTARGET_PER_DEVICE_ROOTFS:=1\n'
+                'file_copy = cp -a $(1) $(2)\napk = ./apk $(1)\nDEVICE_CHECK_PROFILE = y\n'
+                + overlay + 'endef\n' + mkfs + mapping + '\n'
+                f'DEVICE_PACKAGES:=native-extra {" ".join("-" + pkg for pkg in apps.split())}\n'
+                '$(eval $(call Device/Check/Common,linksys_homewrk))\n'
+                'DEVICE_PACKAGES:=native-extra\n'
+                '$(foreach model,mx4200v1 mx4200v2 mx4300,$(eval $(call Device/Check/Common,linksys_$(model))))\n'
+                'ifeq ($(DEVICE_OVERRIDE),yes)\nROOTFS_ID/linksys_mx4200v1:=$(ROOTFS_ID/linksys_homewrk)\nendif\n'
+                'homewrk: target-dir-$(ROOTFS_ID/linksys_homewrk)\n'
+                'other: target-dir-$(ROOTFS_ID/linksys_mx4200v1)\n'
+                'unknown: target-dir-unmapped\n'
+                'ambiguous: target-dir-$(ROOTFS_ID/linksys_homewrk)\n'
+                + device + '\nFORCE:\n')
+            hash_tool = root / 'hash'
+            hash_tool.write_text('#!/bin/sh\nmd5sum | cut -d " " -f1\n')
+            hash_tool.chmod(0o755)
+
+            def run(target, *args, calls):
+                (root / 'calls').unlink(missing_ok=True)
+                result = subprocess.run(['make', '--no-print-directory', '-sf', 'harness.mk', target, *args],
+                                        cwd=root, text=True, capture_output=True)
+                log = root / 'calls'
+                self.assertEqual(log.read_text().splitlines() if log.exists() else [], calls, result.stderr)
+                return result
+
+            for target, calls in (('homewrk', ['del', 'add']), ('other', ['add'])):
+                result = run(target, calls=calls)
+                self.assertEqual(result.returncode, 0, result.stderr)
+            result = run('homewrk', 'FAIL_DEL=yes', calls=['del', 'add'])
+            self.assertNotEqual(result.returncode, 0, 'native Make ignored apk del failure and accepted residue')
+            self.assertIn('HomeWRK Advanced Reboot residue', result.stderr)
+            orphan = root / 'files' / menu
+            orphan.parent.mkdir(parents=True)
+            orphan.write_text('{}\n')
+            result = run('homewrk', calls=['del', 'add'])
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(menu, result.stderr)
+            orphan.rename(orphan.with_name('renamed.json'))
+            orphan.with_name('renamed.json').write_text('{"admin/system/advanced-reboot": {}}\n')
+            result = run('homewrk', calls=['del', 'add'])
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('HomeWRK Advanced Reboot menu route', result.stderr)
+            # Unknown has no native package actions but must still run the gate.
+            result = run('unknown', calls=[])
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Unknown Advanced Reboot device scope', result.stderr)
+            result = run('ambiguous', 'DEVICE_OVERRIDE=yes', calls=['del', 'add'])
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('Unknown Advanced Reboot device scope', result.stderr)
 

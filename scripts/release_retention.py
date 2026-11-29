@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Select older MX4200/MX4300 Releases from one complete API inventory."""
+"""Select and revalidate older MX4200/MX4300 Releases by ID."""
 from datetime import datetime
 import json
 import re
@@ -37,6 +37,12 @@ def published_at(row):
     return datetime.fromisoformat(value)
 
 
+def valid_release(row):
+    return (isinstance(row, dict) and type(row.get('id')) is int and row['id'] > 0
+            and isinstance(row.get('tag_name'), str) and bool(row['tag_name'])
+            and type(row.get('draft')) is bool and type(row.get('prerelease')) is bool)
+
+
 def select(pages, mx4200, mx4300, mx4200_id, mx4300_id):
     if not isinstance(pages, list) or not pages or any(not isinstance(page, list) for page in pages):
         raise ValueError('Invalid Release inventory pages')
@@ -47,9 +53,7 @@ def select(pages, mx4200, mx4300, mx4200_id, mx4300_id):
     ids, inventory = set(), {}
     for page in pages:
         for row in page:
-            if (not isinstance(row, dict) or type(row.get('id')) is not int or row['id'] <= 0
-                    or not isinstance(row.get('tag_name'), str) or not row['tag_name']
-                    or type(row.get('draft')) is not bool or type(row.get('prerelease')) is not bool):
+            if not valid_release(row):
                 raise ValueError('Invalid Release inventory entry')
             tag = row['tag_name']
             if row['id'] in ids or tag in inventory:
@@ -76,14 +80,34 @@ def select(pages, mx4200, mx4300, mx4200_id, mx4300_id):
         # A newer build may already have published before this one. Equal
         # timestamps also cannot establish a strictly older Release.
         if published_at(row) < latest_publication and built < latest_build:
-            old.append(tag)
+            old.append((row['id'], tag, row['published_at']))
     return old
 
 
-if __name__ == '__main__':
-    mx4200, mx4300, mx4200_id, mx4300_id = sys.argv[1:]
+def verify_candidate(row, release_id, tag, publication):
+    # Exact tag and publication time preserve both strictly-older comparisons
+    # made against the verified group's anchor during selection.
+    if (not valid_release(row) or row['id'] != release_id or row['tag_name'] != tag
+            or row['draft'] or row['prerelease'] or production_tag(tag) is None
+            or row.get('published_at') != publication):
+        raise ValueError('Release no longer matches retention candidate: ' + tag)
+    published_at(row)
+
+
+def main():
+    args = sys.argv[1:]
     try:
-        old_tags = select(json.load(sys.stdin), mx4200, mx4300, int(mx4200_id), int(mx4300_id))
+        if args[0] == 'verify':
+            _, release_id, tag, publication = args
+            verify_candidate(json.load(sys.stdin), int(release_id), tag, publication)
+        else:
+            mx4200, mx4300, mx4200_id, mx4300_id = args
+            for release_id, tag, publication in select(json.load(sys.stdin), mx4200, mx4300,
+                                                       int(mx4200_id), int(mx4300_id)):
+                print(f'{release_id}\t{tag}\t{publication}')
     except ValueError as error:
         sys.exit(str(error))
-    print('\n'.join(old_tags))
+
+
+if __name__ == '__main__':
+    main()

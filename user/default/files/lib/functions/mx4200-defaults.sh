@@ -6,7 +6,7 @@ mx_defaults_finish() {
 }
 
 mx_defaults_begin() {
-    local name="$1" pending
+    local name="$1"
     shift
     # A failed first boot must not authorize writes after users can log in.
     local marker="/etc/.mx4200-$name-attempted"
@@ -22,15 +22,19 @@ mx_defaults_begin() {
     trap 'mx_defaults_finish "$?"' EXIT
     mkdir "$mx_stage/delta" "$mx_stage/next" || exit 1
     for name in "$@"; do
-        [ -f "/etc/config/$name" ] && [ ! -L "/etc/config/$name" ] || exit 1
-        # Finalize preceding defaults for these packages before cloning them.
-        # -t alone still loads /tmp/.uci. Leaving those deltas pending would
-        # replay earlier add_list operations at boot's global commit.
-        pending="$(uci -q changes "$name")" || exit 1
-        [ -z "$pending" ] || uci -q commit "$name" || exit 1
-        cp -p "/etc/config/$name" "$mx_stage/$name" || exit 1
-        cp -p "$mx_stage/$name" "$mx_stage/next/$name" || exit 1
+        mx_defaults_stage "$name" || exit 1
     done
+}
+
+mx_defaults_stage() {
+    local name="$1" pending
+    [ -f "/etc/config/$name" ] && [ ! -L "/etc/config/$name" ] || return 1
+    # Finalize preceding defaults before cloning the package; otherwise the
+    # global commit can replay earlier list operations over the new file.
+    pending="$(uci -q changes "$name")" || return 1
+    [ -z "$pending" ] || uci -q commit "$name" || return 1
+    cp -p "/etc/config/$name" "$mx_stage/$name" &&
+        cp -p "$mx_stage/$name" "$mx_stage/next/$name"
 }
 
 mx_uci() {

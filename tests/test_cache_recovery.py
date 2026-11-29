@@ -400,6 +400,32 @@ else: sys.exit(99)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('hit=false\n', result.stdout)
 
+    def test_bootstrap_damaged_gzip_trailer_is_cold(self):
+        (self.archive / 'key').write_text('matched\n')
+        archive = self.archive / 'bootstrap.tar.gz'
+        with tarfile.open(archive, 'w:gz') as tf:
+            for name in ('build_dir/host', 'staging_dir/host'):
+                entry = tarfile.TarInfo(name)
+                entry.type = tarfile.DIRTYPE
+                tf.addfile(entry)
+            for tool in ('ccache', 'cmake'):
+                tf.addfile(tarfile.TarInfo(f'build_dir/host/{tool}-1/.built'))
+                tf.addfile(tarfile.TarInfo(f'staging_dir/host/stamp/.{tool}_installed'))
+            binary = b'#!/bin/sh\nexit 0\n'
+            entry = tarfile.TarInfo('staging_dir/host/bin/ccache')
+            entry.mode, entry.size = 0o755, len(binary)
+            tf.addfile(entry, io.BytesIO(binary))
+        # Keep the gzip trailer beyond the native tar reader's read-ahead.
+        raw = gzip.compress(gzip.decompress(archive.read_bytes()) + bytes(128 * 1024))
+        archive.write_bytes(raw)
+        clean = self.cli('bootstrap')
+        self.assertIn('hit=true\n', clean.stdout, clean.stderr)
+        archive.write_bytes(raw[:-8] + bytes([raw[-8] ^ 1]) + raw[-7:])
+        result = self.cli('bootstrap')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, 'hit=false\nmatched-key=\npoisoned=true\n')
+        self.assertFalse((self.root / 'staging_dir/host').exists())
+
     def test_late_corrupt_bootstrap_deflate_stream_is_cold(self):
         (self.archive / 'key').write_text('matched\n')
         entry = tarfile.TarInfo('build_dir/host/large')

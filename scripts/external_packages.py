@@ -21,6 +21,10 @@ REPOSITORIES = {
 }
 ARCH = 'aarch64_cortex-a53'
 RUNTIME_FEEDS = 'etc/apk/repositories.d/customfeeds.list'
+DEVICE_ROOTFS_PREPARE = '\t$(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR)/files)\n'
+ADVANCED_REBOOT_CHECK = '\tpython3 /cache-scripts/external_packages.py verify-advanced-reboot $(mkfs_cur_target_dir) '
+HOMEWRK_ROOT = '$(filter $*,$(ROOTFS_ID/linksys_homewrk))'
+OTHER_ROOT = '$(filter $*,$(foreach model,mx4200v1 mx4200v2 mx4300,$(ROOTFS_ID/linksys_$(model))))'
 
 
 def replace_once(text, old, new, path):
@@ -67,12 +71,22 @@ def assembly_updates(root, version, texts):
     if version == 'SNAPSHOT':
         return snapshot_assembly_updates(root, texts)
     common = texts['package/Makefile']
-    image = texts.pop('include/image.mk')
-    # Keep per-device resolution on the same shared offline/trusted helper.
-    for boundary in ('$(call apk,$(mkfs_cur_target_dir)) --no-scripts',
-                     '$(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR)/files)'):
+    image = texts['include/image.mk']
+    # Stable's native rule keys each root by the hash of the device package
+    # list, not the board name. Several non-HomeWRK devices may share one ID.
+    rule = '\ntarget-dir-%: FORCE\nifneq ($(CONFIG_USE_APK),)\n'
+    rootfs_end = '\nendif\n' + DEVICE_ROOTFS_PREPARE
+    next_rule = '\n$(KDIR)/root.%: kernel_prepare\n'
+    for boundary in ('$(call apk,$(mkfs_cur_target_dir)) --no-scripts', rule, rootfs_end,
+                     '\t\t-$(apk_target) del $(mkfs_packages_remove))\n'
+                     '\t$(if $(mkfs_packages_add), \\\n\t\t$(apk_target) add $(mkfs_packages_add))\nelse\n',
+                     '\n    ROOTFS_ID/$(1) := $$(if $$(_PROFILE_SET),$$(call mkfs_packages_id,$$(_PACKAGES)))\n',
+                     '    $$(ROOTFS/$(1)/$(3)): $(if $(TARGET_PER_DEVICE_ROOTFS),target-dir-$$(ROOTFS_ID/$(3)))\n',
+                     next_rule):
         if image.count(boundary) != 1:
             raise ValueError('Unsupported upstream assembly boundary: include/image.mk')
+    if not image.index(rule) < image.index(rootfs_end) < image.index(next_rule):
+        raise ValueError('Unsupported upstream assembly boundary: include/image.mk')
     for boundary in ('\t\t--repositories-file /dev/null --repository file://$(PACKAGE_DIR_ALL)/packages.adb \\\n',
                      '\t\t$(if $(CONFIG_SIGNED_PACKAGES),,--allow-untrusted) \\\n',
                      *('"' + name + '=$(shell cat $(STAGING_DIR)/' + name + '.version)"'
@@ -104,6 +118,10 @@ def assembly_updates(root, version, texts):
             '\t$(call mklibs,$(1))\n',
             '\t$(call mklibs,$(1))\n'
             '\tpython3 /cache-scripts/external_packages.py verify-root $(1) $(TOPDIR)/.external-packages/provenance.json\n')
+    # Native Make ignores failure of apk del. Check the package DB and
+    # payload only after both native APK operations and the overlay copy.
+    replace('include/image.mk', rootfs_end + next_rule, rootfs_end + ADVANCED_REBOOT_CHECK +
+            f'$(if {HOMEWRK_ROOT},$(if {OTHER_ROOT},unknown,homewrk),$(if {OTHER_ROOT},other,unknown))\n' + next_rule)
     return texts
 
 
@@ -166,11 +184,9 @@ def snapshot_assembly_updates(root, texts):
             '\t\t--repositories-file /dev/null --repository file://$(PACKAGE_DIR_ALL)/packages.adb\n',
             '\t$(call apk,$(mkfs_cur_target_dir),mx-external) --no-scripts \\\n'
             '\t\t--repositories-file /dev/null --repository file://$(PACKAGE_DIR_ALL)/packages.adb\n')
-    replace(image, '\t$(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR)/files)\n',
+    replace(image, DEVICE_ROOTFS_PREPARE,
             '\t$(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR)/files,,mx-external)\n'
-            '\tpython3 /cache-scripts/external_packages.py verify-advanced-reboot $(mkfs_cur_target_dir) '
-            '$(if $(filter $*,$(ROOTFS_ID/linksys_homewrk)),homewrk,'
-            '$(if $(filter $*,$(foreach model,mx4200v1 mx4200v2 mx4300,$(ROOTFS_ID/linksys_$(model)))),other,unknown))\n')
+            + ADVANCED_REBOOT_CHECK + f'$(if {HOMEWRK_ROOT},homewrk,$(if {OTHER_ROOT},other,unknown))\n')
     return texts
 
 

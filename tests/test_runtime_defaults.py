@@ -139,7 +139,7 @@ class RuntimeDefaultsTests(unittest.TestCase):
                 self.assertFalse(list(fixture.cfg.glob('.mx4200-*')))
                 self.assertEqual(fixture.uci('changes'), '')
 
-    def test_missing_or_drifted_radios_leave_native_configuration_and_never_retry_user_settings(self):
+    def test_missing_or_drifted_radios_apply_independent_defaults_without_retry(self):
         variants: tuple[dict[str, Any], ...] = (dict(missing=1), dict(bands=('5g', '5g', '2g')), dict(extra=True),
                      dict(path_indices=('', '+2', '+1')), dict(channels=(149, 1, 36)), dict(wrong_iface=True))
         for wifi in variants:
@@ -147,19 +147,44 @@ class RuntimeDefaultsTests(unittest.TestCase):
                 fixture = DefaultsFixture(Path(tmp), '99-mx4200-defaults')
                 fixture.board.write_text('linksys,homewrk')
                 fixture.wifi(**wifi)
+                initializer = fixture.script.read_text()
                 previous = fixture.snapshot()
                 fixture.boot()
-                self.assertTrue(fixture.script.exists())
-                self.assertEqual(fixture.snapshot(), previous)
+                self.assertFalse(fixture.script.exists())
+                self.assertEqual(fixture.uci('get', 'system.@system[0].hostname'), 'HomeWRK')
+                self.assertEqual(fixture.uci('get', 'system.@system[0].zonename'), 'Asia/Hong_Kong')
+                self.assertEqual(fixture.uci('get', 'system.@system[0].timezone'), 'HKT-8')
+                self.assertEqual(fixture.snapshot()['network'], previous['network'])
+                # When all ifaces point to radio2, only default_radio2 matches.
+                expected = previous['wireless']
+                if wifi.get('wrong_iface'):
+                    expected = b"ssid 'MX4300'".join(expected.rsplit(b"ssid 'MX4200'", 1))
+                else:
+                    expected = expected.replace(b"ssid 'MX4200'", b"ssid 'MX4300'")
+                self.assertEqual(fixture.snapshot()['wireless'].split(), expected.split())
                 fixture.wifi()
                 fixture.uci('set', 'wireless.default_radio0.ssid=Personal')
                 fixture.uci('set', 'system.@system[0].hostname=Personal')
                 fixture.uci('set', 'network.lan.ipaddr=192.168.50.1')
                 fixture.uci('commit')
                 previous = fixture.snapshot()
+                # Force the same initializer to be present again; the attempt
+                # marker, not just native script removal, must prevent writes.
+                fixture.script.write_text(initializer)
                 fixture.boot()
                 self.assertEqual(fixture.snapshot(), previous)
                 self.assertFalse(fixture.script.exists())
+
+    def test_no_wireless_config_does_not_block_hostname_or_timezone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = DefaultsFixture(Path(tmp), '99-mx4200-defaults')
+            wireless = fixture.cfg / 'wireless'
+            wireless.unlink()
+            fixture.boot()
+            self.assertFalse(fixture.script.exists())
+            self.assertFalse(wireless.exists())
+            self.assertEqual(fixture.uci('get', 'system.@system[0].hostname'), 'MX4200v2')
+            self.assertEqual(fixture.uci('get', 'system.@system[0].timezone'), 'HKT-8')
 
     def test_failed_restore_keeps_the_original_and_never_retries_the_presets(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -180,11 +205,14 @@ class RuntimeDefaultsTests(unittest.TestCase):
             self.assertEqual(backups[0].read_bytes(), original['system'])
 
     def test_system_retained_config(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            fixture = DefaultsFixture(Path(tmp), '99-mx4200-defaults')
-            (fixture.root / 'sysupgrade.tgz').touch()
-            previous = fixture.snapshot()
-            fixture.boot()
-            self.assertEqual(fixture.snapshot(), previous)
-            self.assertFalse(fixture.script.exists())
-            self.assertFalse(list((fixture.root / 'etc').glob('.mx4200-*')))
+        for archive in ('sysupgrade.tgz', 'tmp/sysupgrade.tar'):
+            with self.subTest(archive=archive), tempfile.TemporaryDirectory() as tmp:
+                fixture = DefaultsFixture(Path(tmp), '99-mx4200-defaults')
+                fixture.board.write_text('linksys,homewrk')
+                fixture.wifi(missing=1)
+                (fixture.root / archive).touch()
+                previous = fixture.snapshot()
+                fixture.boot()
+                self.assertEqual(fixture.snapshot(), previous)
+                self.assertFalse(fixture.script.exists())
+                self.assertFalse(list((fixture.root / 'etc').glob('.mx4200-*')))

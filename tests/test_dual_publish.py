@@ -18,11 +18,14 @@ OLD_MX4300 = 'MX4300-ImmortalWrt-r100-26.11.22_00.00.00'
 OLD_HOMEWRK = 'MX4300-HomeWRK-ImmortalWrt-25.12.2-r99-26.11.21_00.00.00'
 OLD_UNDERSCORE = 'MX4200_ImmortalWrt_v25.12.1_26.11.21-00.00.00_r99'
 INITRAMFS = 'immortalwrt-qualcommax-ipq807x-linksys_homewrk-initramfs-uImage.itb'
+RELEASE_ENDPOINT = 'repos/fixture/repo/releases/'
 STUB = r'''#!/usr/bin/env python3
 import hashlib, json, os, sys
 from pathlib import Path
 from urllib.parse import unquote
 root = Path(os.environ['STUB_ROOT']); a = sys.argv[1:]; mode = os.environ.get('CASE', 'fresh')
+endpoint = 'repos/fixture/repo/releases/'
+old_tag = 'MX4200-ImmortalWrt-r100-26.11.22_00.00.00'
 with (root/'calls').open('a') as stream: stream.write(json.dumps(a)+'\n')
 if a[0] == 'api' and a[1].endswith('/git/ref/heads/main'):
     count = int((root/'checked').read_text())+1 if (root/'checked').exists() else 1
@@ -73,11 +76,47 @@ if a[0] == 'api' and '/releases/assets/' in a[1]:
     sys.exit(8 if mode == 'download-failed' else 0)
 if a == ['api','--paginate','--slurp','repos/fixture/repo/releases?per_page=100']:
     print((root/'rows').read_text()); sys.exit(1 if mode == 'list' else 0)
-if a[:2] == ['release','delete']:
-    assert a[3:] == ['--cleanup-tag','-y']
+if a[0] == 'api' and a[1].startswith(endpoint) and a[1][len(endpoint):].isdigit():
+    assert len(a) == 2
+    release_id = int(a[1][len(endpoint):])
+    row = next(row for page in json.loads((root/'rows').read_text()) for row in page if row['id'] == release_id)
+    if row['tag_name'] == old_tag:
+        if mode == 'old-replaced': print('HTTP 404', file=sys.stderr); sys.exit(1)
+        if mode == 'old-unavailable': print('HTTP 503', file=sys.stderr); sys.exit(1)
+        if mode == 'old-malformed': print('{'); sys.exit(0)
+        if mode == 'old-wrong-id': row['id'] += 1000000
+        if mode == 'old-string-id': row['id'] = str(row['id'])
+        if mode == 'old-tag-changed': row['tag_name'] = row['tag_name'].replace('-r100-', '-r101-')
+        if mode == 'old-draft': row['draft'] = True
+        if mode == 'old-prerelease': row['prerelease'] = True
+        if mode == 'old-bad-state': row.pop('draft')
+        if mode == 'old-republished': row['published_at'] = '2026-11-23T00:10:00Z'
+        if mode == 'old-missing-publication': row.pop('published_at')
+    print(json.dumps(row)); sys.exit(0)
+if a[:3] == ['api', '--method', 'DELETE'] and a[3].startswith(endpoint):
+    assert len(a) == 4 and a[3][len(endpoint):].isdigit()
+    release_id = int(a[3][len(endpoint):])
+    # In this fixture the old Release is gone at DELETE, and its former tag
+    # now denotes a different Release with a different numeric ID.
+    if mode in ('old-replaced', 'old-replaced-after-read'):
+        if release_id == 1000000: (root/'deleted-replacement').write_text(str(release_id))
+        if release_id == 2: print('HTTP 404', file=sys.stderr); sys.exit(1)
     sys.exit(1 if mode == 'delete' else 0)
+if a[:2] == ['release','delete']:
+    if mode in ('old-replaced', 'old-replaced-after-read') and a[2] == old_tag:
+        (root/'deleted-replacement').write_text(a[2])
 raise SystemExit('unexpected gh invocation: '+repr(a))
 '''
+
+
+def release_delete(release_id):
+    return ['api', '--method', 'DELETE', RELEASE_ENDPOINT + str(release_id)]
+
+
+def is_delete(call):
+    # Include unsafe release-by-tag and Git-ref deletion in negative assertions.
+    return (call[:2] == ['release', 'delete'] or call[:3] == ['api', '--method', 'DELETE']
+            or call[:2] == ['git', 'push'])
 
 
 def row(tag, id, **kwargs):
@@ -162,6 +201,31 @@ def replay(base, pages, mode='fresh'):
 
 
 class DualPublicationTests(unittest.TestCase):
+    def test_old_release_replacement_under_same_tag_is_not_deleted(self):
+        for mode, ids, diagnostic in (
+                ('old-replaced', [4], 'could not be reverified'),
+                ('old-replaced-after-read', [2, 4], 'Failed to delete release')):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp); pages = staged_fixture(base)
+                result, calls = replay(base, pages, mode)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse((base/'deleted-replacement').exists(), calls)
+                self.assertIn(['api', RELEASE_ENDPOINT + '2'], calls)
+                self.assertEqual([a for a in calls if is_delete(a)], [release_delete(i) for i in ids])
+                self.assertIn(diagnostic, result.stdout)
+
+    def test_changed_or_unreadable_old_release_is_not_deleted(self):
+        for mode in ('old-unavailable', 'old-malformed', 'old-wrong-id', 'old-string-id',
+                     'old-tag-changed', 'old-draft', 'old-prerelease', 'old-bad-state',
+                     'old-republished', 'old-missing-publication'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp); pages = staged_fixture(base)
+                result, calls = replay(base, pages, mode)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(['api', RELEASE_ENDPOINT + '2'], calls)
+                self.assertEqual([a for a in calls if is_delete(a)], [release_delete(4)])
+                self.assertIn(f'{OLD_MX4200} (ID 2) could not be reverified', result.stdout)
+
     def test_native_images_are_bound_to_collected_build_record_before_publication(self):
         for fault in ('missing-record', 'malformed-record', 'missing-row', 'duplicate-row',
                       'extra-row', 'wrong-size', 'wrong-digest', 'same-size-corrupt',
@@ -295,12 +359,11 @@ class DualPublicationTests(unittest.TestCase):
                 self.assertEqual(call[call.index('--notes-file')+1], f'firmware/{group}/release-notes.md')
                 self.assertIn('--latest='+('true' if index == 0 else 'false'), call)
                 self.assertIn('--draft=false', call); self.assertIn('--prerelease=false', call)
-            first_delete = next(i for i,a in enumerate(calls) if a[:2] == ['release','delete'])
+            first_delete = next(i for i,a in enumerate(calls) if is_delete(a))
             reads = [i for i,a in enumerate(calls) if a[0] == 'api' and '/git/ref/tags/' in a[1]]
             self.assertEqual(len(reads), 2)
             self.assertTrue(all(index < first_delete for index in reads))
-            self.assertEqual([a[2] for a in calls if a[:2] == ['release','delete']],
-                             [OLD_MX4200, OLD_MX4300])
+            self.assertEqual([a for a in calls if is_delete(a)], [release_delete(2), release_delete(4)])
 
     def test_group_retention_is_disjoint_across_paginated_inventory(self):
         first = full_page([
@@ -318,9 +381,12 @@ class DualPublicationTests(unittest.TestCase):
             self.assertEqual(result.returncode,0,result.stderr)
             inventories=[i for i,a in enumerate(calls) if a[:3]==['api','--paginate','--slurp']]
             self.assertEqual(len(inventories),1)
-            deletes=[(i,a[2]) for i,a in enumerate(calls) if a[:2]==['release','delete']]
-            self.assertTrue(all(i > inventories[0] for i, _ in deletes))
-            self.assertEqual([tag for _, tag in deletes], [OLD_MX4200, OLD_MX4300, OLD_HOMEWRK, OLD_UNDERSCORE])
+            deletes = [(i, a) for i, a in enumerate(calls) if is_delete(a)]
+            self.assertEqual([a for _, a in deletes], [release_delete(i) for i in range(1, 5)])
+            for delete_index, call in deletes:
+                self.assertLess(inventories[0], calls.index(['api', call[3]]))
+                self.assertLess(calls.index(['api', call[3]]), delete_index)
+                self.assertEqual(calls[delete_index - 1][:2], ['api', 'repos/fixture/repo/git/ref/heads/main'])
 
     def test_missing_current_inventory_protects_both_groups(self):
         for missing in GROUPS:
@@ -329,7 +395,7 @@ class DualPublicationTests(unittest.TestCase):
                 pages[0]=[r for r in pages[0] if r['tag_name'] != GROUPS[missing] + TAG_SUFFIX]
                 result,calls=replay(base,pages)
                 self.assertEqual(result.returncode,0,result.stderr)
-                self.assertFalse(any(a[:2] == ['release','delete'] for a in calls))
+                self.assertFalse(any(map(is_delete, calls)))
                 self.assertIn('retaining both groups', result.stdout)
 
     def test_main_advance_during_cleanup_stops_remaining_deletion(self):
@@ -338,7 +404,7 @@ class DualPublicationTests(unittest.TestCase):
             result, calls = replay(base, pages, 'between-deletions')
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('Obsolete build', result.stdout)
-            self.assertEqual([a[2] for a in calls if a[:2] == ['release','delete']], [OLD_MX4200])
+            self.assertEqual([a for a in calls if is_delete(a)], [release_delete(2)])
 
     def test_second_group_failures_protect_both_release_histories(self):
         for mode in ('second-create-error','second-verify-error','between-groups'):
@@ -348,7 +414,7 @@ class DualPublicationTests(unittest.TestCase):
                 self.assertEqual(result.returncode == 0, mode == 'between-groups', result.stderr)
                 self.assertEqual(len([a for a in calls if a[:2] == ['release','create']]),
                                  1 if mode == 'between-groups' else 2)
-                self.assertFalse(any(a[:2] == ['release','delete'] for a in calls))
+                self.assertFalse(any(map(is_delete, calls)))
 
     def test_both_local_sets_preflight_before_any_mutation(self):
         for group, device in GROUPS.items():
