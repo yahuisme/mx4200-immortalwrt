@@ -220,16 +220,20 @@ def runtime_feeds():
     return ''.join(f'@{tag} {repo["url"]}/packages.adb\n' for tag, repo in REPOSITORIES.items())
 
 
-def prepare(root):
-    root = Path(root).resolve()
-    version, updates = reviewed_assembly(root)  # Check all boundaries before writing.
+def make_fragment():
     packages = ' '.join(f'{p}@{tag}' for tag, repo in REPOSITORIES.items() for p in repo['packages'])
     repositories = ' '.join('--repository-config "@' + tag + ' file://$(TOPDIR)/.external-packages/' +
                             tag + '/packages.adb"' for tag in REPOSITORIES)
+    return ('MX_EXTERNAL_PACKAGES:=' + packages + '\n' +
+            'MX_EXTERNAL_REPOSITORIES:=' + repositories + '\n').encode('utf-8')
+
+
+def prepare(root):
+    root = Path(root).resolve()
+    version, updates = reviewed_assembly(root)  # Check all boundaries before writing.
     for name, text in updates.items():
         put(root, name, text)
-    put(root, '.external-packages.mk', 'MX_EXTERNAL_PACKAGES:=' + packages + '\n' +
-        'MX_EXTERNAL_REPOSITORIES:=' + repositories + '\n')
+    (root / '.external-packages.mk').write_bytes(make_fragment())
     # Runtime entries are editable by LuCI and contain no builder paths.
     overlay = '.external-packages/files' if version == 'SNAPSHOT' else 'files'
     put(root / overlay, RUNTIME_FEEDS, runtime_feeds())
@@ -249,6 +253,9 @@ def snapshot(root, apk, repositories=None):
     root, apk = Path(root).resolve(), str(Path(apk).resolve())
     repositories = repositories or REPOSITORIES
     version, _ = reviewed_assembly(root, installing=True)  # Recheck before refreshing provenance.
+    fragment = root / '.external-packages.mk'
+    if fragment.is_symlink() or not fragment.is_file() or fragment.read_bytes() != make_fragment():
+        raise ValueError('External APK assembly is not prepared: .external-packages.mk')
     destination = root / '.external-packages'
     destination.mkdir(exist_ok=True)
     # No valid provenance survives a failed refresh or a truncated download.

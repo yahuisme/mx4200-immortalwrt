@@ -41,6 +41,16 @@ def external_provenance_fixture():
     }
 
 
+def frozen_inventory(base, tag):
+    profile = json.loads((ROOT / 'user/default/build.json').read_text())
+    payload = b'fixture image'
+    entry = dict(size=len(payload), digest='sha256:' + hashlib.sha256(payload).hexdigest())
+    path = base / 'inventory.json'
+    path.write_text(json.dumps({group: dict(tag=tag, assets=dict.fromkeys(row['images'], entry))
+                                for group, row in profile['release_groups'].items()}))
+    return path
+
+
 def write_external_fixture(base):
     path = base / '.external-packages/provenance.json'
     path.parent.mkdir(exist_ok=True)
@@ -51,7 +61,7 @@ def write_external_fixture(base):
 
 
 class RecordContract(unittest.TestCase):
-    def fixture(self, base, *, include_external=False):
+    def fixture(self, base):
         profile = json.loads((ROOT / 'user/default/build.json').read_text())
         for path in (base, base / 'feeds/packages'):
             path.mkdir(parents=True, exist_ok=True)
@@ -66,7 +76,7 @@ class RecordContract(unittest.TestCase):
         (target / 'fixture.manifest').write_text('fixture - 1\n')
         (target / 'profiles.json').write_text('{}\n')
         paths = [target / name for name in profile['images']
-                 if include_external or name not in profile.get('external_images', [])]
+                 if name not in profile.get('external_images', [])]
         for path in paths:
             path.write_bytes(b'fixture image')
         return profile, paths
@@ -147,10 +157,11 @@ class RecordContract(unittest.TestCase):
                       'download', 'download-wrong', 'download-failure'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
-                profile, paths = self.fixture(base, include_external=True)
-                digest = 'sha256:' + hashlib.sha256(b'fixture image').hexdigest()
-                assets = [dict(id=i, name=p.name, size=p.stat().st_size, state='uploaded', digest=digest)
-                          for i, p in enumerate(paths, 1)]
+                group = 'mx4300-homewrk'
+                inventory = frozen_inventory(base, 'tag/a')
+                expected = json.loads(inventory.read_text())[group]['assets']
+                assets = [dict(id=i, name=name, state='uploaded', **row)
+                          for i, (name, row) in enumerate(expected.items(), 1)]
                 release = dict(id=41, tag_name='tag/a', name='tag/a', draft=False, prerelease=False, assets=assets)
                 if fault == 'missing': assets.pop()
                 if fault == 'extra': assets.append(dict(assets[0], name='extra'))
@@ -186,22 +197,22 @@ class RecordContract(unittest.TestCase):
                      patch.object(helper.subprocess, 'Popen', side_effect=lambda *a, **k: Download()) as download, \
                      contextlib.redirect_stdout(io.StringIO()):
                     if fault in ('ok', 'download'):
-                        self.assertEqual(helper.verify('tag/a', paths), 41)
+                        self.assertEqual(helper.verify('tag/a', inventory, group), 41)
                         self.assertIn('repos/fixture/repo/releases/tags/tag%2Fa',
                                       [call.args[0][-1] for call in api.call_args_list])
-                        self.assertEqual(download.call_count, len(paths) if fault == 'download' else 0)
+                        self.assertEqual(download.call_count, len(expected) if fault == 'download' else 0)
                     else:
-                        with self.assertRaises(ValueError): helper.verify('tag/a', paths)
+                        with self.assertRaises(ValueError): helper.verify('tag/a', inventory, group)
 
     def test_actual_tag_commit_must_match_workflow_sha(self):
         helper = module('verify_release')
         with tempfile.TemporaryDirectory() as tmp:
-            _, paths = self.fixture(Path(tmp), include_external=True)
+            group = 'mx4200'
+            inventory = frozen_inventory(Path(tmp), 'tag/a')
             release = dict(id=41, tag_name='tag/a', name='tag/a', target_commitish='a' * 40,
                            draft=False, prerelease=False, assets=[
-                               dict(name=p.name, size=p.stat().st_size, state='uploaded',
-                                    digest='sha256:' + hashlib.sha256(p.read_bytes()).hexdigest())
-                               for p in paths])
+                               dict(name=name, state='uploaded', **row)
+                               for name, row in json.loads(inventory.read_text())[group]['assets'].items()])
             for actual in ('a' * 40, 'b' * 40, None, ''):
                 with self.subTest(actual=actual):
                     responses = {
@@ -214,21 +225,21 @@ class RecordContract(unittest.TestCase):
                                       lambda args: json.dumps(responses[args[-1]]).encode()) as api, \
                          contextlib.redirect_stdout(io.StringIO()):
                         if actual == 'a' * 40:
-                            helper.verify('tag/a', paths)
+                            helper.verify('tag/a', inventory, group)
                             self.assertIn('repos/fixture/repo/git/ref/tags/tag%2Fa',
                                           [call.args[0][-1] for call in api.call_args_list])
                         else:
-                            with self.assertRaises(ValueError): helper.verify('tag/a', paths)
+                            with self.assertRaises(ValueError): helper.verify('tag/a', inventory, group)
 
     def test_annotated_tags_resolve_to_workflow_commit(self):
         helper = module('verify_release')
         with tempfile.TemporaryDirectory() as tmp:
-            _, paths = self.fixture(Path(tmp), include_external=True)
+            group = 'mx4200'
+            inventory = frozen_inventory(Path(tmp), 'tag/a')
             release = dict(id=41, tag_name='tag/a', name='tag/a', target_commitish='main',
                            draft=False, prerelease=False, assets=[
-                               dict(name=p.name, size=p.stat().st_size, state='uploaded',
-                                    digest='sha256:' + hashlib.sha256(p.read_bytes()).hexdigest())
-                               for p in paths])
+                               dict(name=name, state='uploaded', **row)
+                               for name, row in json.loads(inventory.read_text())[group]['assets'].items()])
             for fault in ('ok', 'mismatch', 'cycle', 'too-deep', 'missing', 'tree',
                           'malformed-sha', 'numeric-sha'):
                 with self.subTest(fault=fault):
@@ -264,15 +275,16 @@ class RecordContract(unittest.TestCase):
                          patch.object(helper.subprocess, 'check_output', side_effect=response) as api, \
                          contextlib.redirect_stdout(io.StringIO()):
                         if fault == 'ok':
-                            helper.verify('tag/a', paths)
+                            helper.verify('tag/a', inventory, group)
                             self.assertEqual(api.call_count, 4)
                         else:
-                            with self.assertRaises(ValueError): helper.verify('tag/a', paths)
+                            with self.assertRaises(ValueError): helper.verify('tag/a', inventory, group)
 
     def test_workflow_sha_is_explicit_full_hex_before_api(self):
         helper = module('verify_release')
         with tempfile.TemporaryDirectory() as tmp:
-            _, paths = self.fixture(Path(tmp), include_external=True)
+            group = 'mx4200'
+            inventory = frozen_inventory(Path(tmp), 'tag/a')
             for sha in (None, '', 'main', 'a' * 39, 'a' * 41, 'g' * 40, 'a' * 40 + '\n'):
                 with self.subTest(sha=sha), patch.dict(os.environ, GITHUB_REPOSITORY='fixture/repo'), \
                      patch.object(helper.subprocess, 'check_output',
@@ -281,25 +293,27 @@ class RecordContract(unittest.TestCase):
                         os.environ.pop('GITHUB_SHA', None)
                     else:
                         os.environ['GITHUB_SHA'] = sha
-                    with self.assertRaises(ValueError): helper.verify('tag/a', paths)
+                    with self.assertRaises(ValueError): helper.verify('tag/a', inventory, group)
                     api.assert_not_called()
 
-    def test_local_release_set_rejected_before_api(self):
+    def test_invalid_frozen_inventory_rejected_before_api(self):
         helper = module('verify_release')
-        for fault in ('empty-list', 'duplicate', 'missing', 'name', 'empty', 'symlink'):
+        for fault in ('empty', 'missing-group', 'missing-asset', 'wrong-asset', 'invalid-size', 'invalid-digest', 'wrong-tag'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
-                base = Path(tmp)
-                _, paths = self.fixture(base, include_external=True)
-                if fault == 'empty-list': paths = []
-                if fault == 'duplicate': paths.append(paths[0])
-                if fault == 'missing': paths[0].unlink()
-                if fault == 'name':
-                    paths[0].rename(paths[0].parent / 'wrong.itb')
-                    paths[0] = paths[0].parent / 'wrong.itb'
-                if fault == 'empty': paths[0].write_bytes(b'')
-                if fault == 'symlink':
-                    paths[0].rename(paths[0].parent / 'payload')
-                    paths[0].symlink_to('payload')
-                with patch.object(helper.subprocess, 'check_output') as api:
-                    with self.assertRaises(ValueError): helper.verify('tag', paths)
+                inventory = frozen_inventory(Path(tmp), 'tag/a')
+                proof = json.loads(inventory.read_text())
+                assets = proof['mx4300-homewrk']['assets']  # Also validate the peer group.
+                name = next(iter(assets))
+                if fault == 'empty': proof.clear()
+                if fault == 'missing-group': proof.pop('mx4300-homewrk')
+                if fault == 'missing-asset': assets.pop(name)
+                if fault == 'wrong-asset': assets['other.itb'] = assets.pop(name)
+                if fault == 'invalid-size': assets[name]['size'] = True
+                if fault == 'invalid-digest': assets[name]['digest'] = 'sha256:bad'
+                if fault == 'wrong-tag': proof['mx4200']['tag'] = 'tag/b'
+                inventory.write_text(json.dumps(proof))
+                with patch.dict(os.environ, GITHUB_SHA='a' * 40, GITHUB_REPOSITORY='fixture/repo'), \
+                     patch.object(helper.subprocess, 'check_output') as api:
+                    with self.assertRaisesRegex(ValueError, r'[Ff]rozen release'):
+                        helper.verify('tag/a', inventory, 'mx4200')
                     api.assert_not_called()

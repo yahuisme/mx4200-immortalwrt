@@ -61,17 +61,16 @@ class ProfileBoundaryTests(unittest.TestCase):
             self.assertIn(prefix, result.stdout)
 
     def test_runner_verifier_reaches_asset_readback(self):
-        code = '''import importlib.util,json,os,tempfile
+        code = '''import importlib.util,tempfile
 from pathlib import Path
 from unittest.mock import patch
+from test_record_contract import frozen_inventory
 spec=importlib.util.spec_from_file_location('verify', 'scripts/verify_release.py')
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
-profile=json.loads(Path('user/default/build.json').read_text())
 with tempfile.TemporaryDirectory() as directory:
- paths=[Path(directory)/name for name in profile['images']]
- for p in paths: p.write_bytes(b'fixture image')
+ inventory=frozen_inventory(Path(directory),'fixture-tag')
  with patch.object(m.subprocess,'check_output',side_effect=RuntimeError('asset-readback-reached')):
-  try: m.verify('fixture-tag',paths)
+  try: m.verify('fixture-tag',inventory,'mx4200')
   except RuntimeError as exc: assert str(exc)=='asset-readback-reached'
   else: raise AssertionError('asset readback not reached')
 '''

@@ -322,6 +322,45 @@ class ExternalPackageTests(unittest.TestCase):
                     download.assert_not_called()
                 self.assertEqual(before, self.tree(root))
 
+    def test_snapshot_validates_generated_make_fragment_before_refresh(self):
+        module = helper()
+        for source in (fixture(self, 'MX_APK_SOURCE_FIXTURE'), ROOT / 'tests/fixtures/stable-apk-source'):
+            for fault in ('valid', 'empty', 'missing', 'different-bytes', 'symlink'):
+                with self.subTest(source=source.name, fault=fault), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    initialize(root, source)
+                    provenance = root / '.external-packages/provenance.json'
+                    provenance.parent.mkdir(exist_ok=True)
+                    provenance.write_text('previous evidence\n')
+                    fragment = root / '.external-packages.mk'
+                    if fault == 'empty':
+                        fragment.write_bytes(b'')
+                    elif fault == 'missing':
+                        fragment.unlink()
+                    elif fault == 'different-bytes':
+                        fragment.write_bytes(fragment.read_bytes().replace(b'\n', b'\r\n'))
+                    elif fault == 'symlink':
+                        fragment.rename(root / 'fragment-copy')
+                        fragment.symlink_to('fragment-copy')
+                    before = self.tree(root)
+                    module.preflight(root)  # The pristine/reprepare gate is not the refresh gate.
+                    self.assertEqual(before, self.tree(root))
+
+                    def stop_at_download(*args):
+                        self.assertFalse(provenance.exists())
+                        raise RuntimeError('reached refresh download')
+
+                    with patch.object(module, 'download', side_effect=stop_at_download) as download:
+                        if fault == 'valid':
+                            with self.assertRaisesRegex(RuntimeError, 'reached refresh download'):
+                                module.snapshot(root, root / 'must-not-execute-apk')
+                            download.assert_called_once()
+                        else:
+                            with self.assertRaisesRegex(ValueError, r'\.external-packages\.mk'):
+                                module.snapshot(root, root / 'must-not-execute-apk')
+                            download.assert_not_called()
+                            self.assertEqual(before, self.tree(root))
+
     def test_native_snapshot_make_cache_and_isolated_root(self):
         """Execute native install/key/copy rules with harmless APK boundaries."""
         with tempfile.TemporaryDirectory() as tmp:

@@ -87,6 +87,25 @@ if any('luci-theme-bootstrap' in line.split('#', 1)[0] for line in updated.split
 updates[path] = updated
 
 path, text = read('package/network/config/wifi-scripts/files/lib/wifi/mac80211.uc')
+# Only the exact kernel-provided board ID may select the MX4300 preset.
+# The generic fallback stays the configured SSID (MX4200 in this profile).
+cursor = 'let config = uci.cursor().get_all("wireless") ?? {};\n'
+board_ssid = ('const mx_board = trim(readfile("/tmp/sysinfo/board_name") ?? "");\n'
+              'const mx4300_ssid = mx_board == "linksys,mx4300" || mx_board == "linksys,homewrk";\n')
+active = without_comments(text)
+if active.splitlines().count(cursor.rstrip('\n')) != 1 or not text.startswith(cursor, active.index(cursor)):
+    raise SystemExit('Unsupported wireless generator cursor')
+if active.count(board_ssid) != 1:
+    if any(line in active for line in board_ssid.splitlines()):
+        raise SystemExit('Unsupported wireless generator board defaults')
+    i = active.index(cursor) + len(cursor)
+    text = text[:i] + board_ssid + text[i:]
+
+# Reserve both native names: an existing iface without its radio is still
+# user configuration and must not be overwritten by a newly detected PHY.
+text = replace_line(text, '\t\twhile (config[`radio${idx}`])',
+                    '\t\twhile (config[`radio${idx}`] || config[`default_radio${idx}`])',
+                    'wireless generator section names', without_comments(text))
 start = "\nset ${si}=wifi-iface\nset ${si}.device='${name}'\n"
 end = "\nset ${si}.disabled='0'\n\n`);"
 active = without_comments(text)
@@ -95,7 +114,8 @@ if active.count(start) != 1 or active.count(end) != 1:
 first = active.index(start) + len(start)
 last = active.index(end, first)
 block = text[first:last]
-for name, native, val in (('ssid', '${defaults?.ssid || "ImmortalWrt"}', ssid),
+default_ssid = '${mx4300_ssid ? "MX4300" : ' + json.dumps(ssid, ensure_ascii=False) + '}'
+for name, native, val in (('ssid', '${defaults?.ssid || "ImmortalWrt"}', default_ssid),
                           ('encryption', '${defaults?.encryption || encryption}', 'psk2+ccmp'),
                           ('key', '${defaults?.key || ""}', key)):
     prefix = 'set ${si}.' + name

@@ -157,7 +157,7 @@ class SettingsScriptTests(unittest.TestCase):
                              for p in Path(d, top).rglob('*') if p.is_file()})
             wifi = Path(d, "package/network/config/wifi-scripts/files/lib/wifi/mac80211.uc").read_text()
             self.assertIn("set ${si}.encryption='psk2+ccmp'", wifi.splitlines())
-            self.assertIn("set ${si}.ssid='MX4200'", wifi.splitlines())
+            self.assertIn('set ${si}.ssid=\'${mx4300_ssid ? "MX4300" : "MX4200"}\'', wifi.splitlines())
             self.assertIn("set ${si}.key='12345678'", wifi.splitlines())
             for relative in version_files:
                 self.assertEqual(Path(d, relative).read_text(), before[relative], relative)

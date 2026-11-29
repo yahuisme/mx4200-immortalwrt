@@ -1,6 +1,8 @@
 """Replay official uci_apply_defaults in ash with private native UCI configs."""
+import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 from typing import Any
@@ -46,7 +48,7 @@ class DefaultsFixture:
         for name, data in configs.items():
             (self.cfg / name).write_text(data)
 
-    def wifi(self, missing=-1, bands=('5g', '2g', '5g'), channels=(36, 1, 100), path_indices=('', '+1', '+2'), wrong_iface=False, extra=False):
+    def wifi(self, missing=-1, bands=('5g', '2g', '5g'), channels=(36, 1, 100), path_indices=('', '+1', '+2'), wrong_iface=False, extra=False, ssid='MX4200'):
         records = []
         for i in range(3):
             if i == missing:
@@ -61,7 +63,7 @@ config wifi-iface 'default_radio{i}'
  option device 'radio{2 if wrong_iface else i}'
  option mode 'ap'
  option network 'lan'
- option ssid 'MX4200'
+ option ssid '{ssid}'
  option key '12345678'
 """)
         if extra:
@@ -109,11 +111,98 @@ sync() { :; }
 
 
 class RuntimeDefaultsTests(unittest.TestCase):
+    def test_native_generator_names_new_aps_on_first_boot_and_when_phys_arrive_late(self):
+        from test_settings import SettingsScriptTests
+
+        settings = SettingsScriptTests
+        source = os.environ.get('SETTINGS_PRISTINE_SOURCE', str(settings.fixture))
+        with tempfile.TemporaryDirectory() as tmp:
+            build = Path(tmp) / 'build'
+            shutil.copytree(source, build)
+            subprocess.run(['bash', str(ROOT/'scripts/settings.sh')], cwd=build, env=settings.env, check=True)
+            code = (build / settings.wifi_path).read_text()
+            for board, ssid, initial in (
+                    ('linksys,mx4200v1', 'MX4200', 3), ('linksys,mx4200v2', 'MX4200', 2),
+                    ('linksys,mx4300', 'MX4300', 2), ('linksys,homewrk', 'MX4300', 0),
+                    ('linksys,homewrk', 'MX4300', 3), ('other,homewrk', 'MX4200', 2)):
+                with self.subTest(board=board, initial=initial), tempfile.TemporaryDirectory(dir=tmp) as root:
+                    root = Path(root)
+                    fixture = DefaultsFixture(root, '99-mx4200-defaults')
+                    fixture.board.write_text(board + '\n')
+                    (fixture.cfg/'wireless').unlink()
+                    base_path = 'platform/soc@0/c000000.wifi'
+                    wlan = {}
+                    for i, (band, chan, width) in enumerate((('5G', 36, 80), ('2G', 1, 20), ('5G', 100, 80))):
+                        phy = f'phy{i}'
+                        wlan[phy] = dict(path=base_path + (f'+{i}' if i else ''),
+                                         info={'bands': {band: dict(default_channel=chan, max_width=width, he=True)}})
+                        (root/phy).mkdir()
+                        (root/phy/'macaddress').write_text(f'02:00:00:00:00:0{i}\n')
+                    board_json = root/'board.json'
+                    cursor = root/'uci.uc'
+                    wifi_utils = root/'wifi-utils.uc'
+                    wifi_utils.write_text('import { readfile } from "fs";\n'
+                                          f'export function board_wlan() {{ return json(readfile({json.dumps(str(board_json))})).wlan; }}\n')
+                    generator = root/'generator.uc'
+                    generator.write_text(code.replace("from 'uci'", f"from '{cursor}'")
+                                         .replace("from 'wifi.utils'", f"from '{wifi_utils}'")
+                                         .replace('/etc/board.json', str(board_json))
+                                         .replace('/tmp/sysinfo/board_name', str(fixture.board))
+                                         .replace('/sys/class/ieee80211/', str(root) + '/'))
+
+                    def generate(count):
+                        sections = {}
+                        if (fixture.cfg/'wireless').exists():
+                            for line in fixture.uci('show', 'wireless').splitlines():
+                                key, value = line.split('=', 1)
+                                _, section, *option = key.split('.')
+                                sections.setdefault(section, {})[option[0] if option else '.type'] = value.strip("'")
+                        cursor.write_text('const sections = ' + json.dumps(sections) + ';\n'
+                                          'export function cursor() { return { get_all: () => sections }; }\n')
+                        board_json.write_text(json.dumps({'wlan': dict(list(wlan.items())[:count])}))
+                        batch = subprocess.check_output(['ucode', str(generator)], cwd=root, text=True)
+                        (fixture.cfg/'wireless').touch(exist_ok=True)  # Native wifi_config creates it before UCI batch.
+                        subprocess.run([str(UCI), '-q', '-c', str(fixture.cfg), '-C', '', '-t', str(fixture.delta), 'batch'],
+                                       input=batch, text=True, check=True)
+                        return batch
+
+                    generate(initial)
+                    fixture.boot()
+                    self.assertFalse(fixture.script.exists())
+                    for i in range(initial):
+                        self.assertEqual(fixture.uci('get', f'wireless.default_radio{i}.ssid'), ssid)
+                    if initial:
+                        fixture.uci('set', 'wireless.default_radio0.ssid=Personal')
+                        fixture.uci('commit', 'wireless')
+                    batch = generate(3)
+                    for i in range(initial):
+                        self.assertNotIn(f'wireless.default_radio{i}', batch)
+                    for i in range(initial, 3):
+                        self.assertEqual(fixture.uci('get', f'wireless.default_radio{i}.ssid'), ssid)
+                    if initial:
+                        self.assertEqual(fixture.uci('get', 'wireless.default_radio0.ssid'), 'Personal')
+                    if initial < 3:
+                        self.assertEqual(fixture.uci('get', 'wireless.radio2.channel'), '100')
+                        self.assertNotIn('wireless.radio2.txpower=', fixture.uci('show', 'wireless'))
+                    self.assertEqual(generate(3), '')
+
+                    # An upgrade can retain an AP even if its old radio section
+                    # was removed. A new PHY must not reuse that section name.
+                    fixture.uci('delete', 'wireless.radio2')
+                    fixture.uci('set', 'wireless.default_radio2.ssid=Saved')
+                    fixture.uci('commit', 'wireless')
+                    batch = generate(3)
+                    self.assertNotIn('wireless.default_radio2', batch)
+                    self.assertEqual(fixture.uci('get', 'wireless.default_radio2.ssid'), 'Saved')
+                    self.assertEqual(fixture.uci('get', 'wireless.default_radio3.ssid'), ssid)
+
     def test_complete_native_boot_and_all_models(self):
         for model, host in (('mx4200v1', 'MX4200v1'), ('mx4200v2', 'MX4200v2'), ('mx4300', 'MX4300'), ('homewrk', 'HomeWRK')):
             with self.subTest(model=model), tempfile.TemporaryDirectory() as tmp:
                 fixture = DefaultsFixture(Path(tmp), '99-mx4200-defaults')
                 fixture.board.write_text(f'linksys,{model}')
+                ssid = 'MX4300' if model in ('mx4300', 'homewrk') else 'MX4200'
+                fixture.wifi(ssid=ssid)
                 fixture.uci('add_list', 'system.@system[0].extra=earlier-boot-default')
                 fixture.boot()
                 self.assertFalse(fixture.script.exists())
@@ -124,8 +213,10 @@ class RuntimeDefaultsTests(unittest.TestCase):
                 for i, (chan, power, disabled) in enumerate(((48, 25, 1), (11, 23, 0), (149, 25, 0))):
                     for opt, val in dict(channel=chan, txpower=power, disabled=disabled, country='US').items():
                         self.assertEqual(fixture.uci('get', f'wireless.radio{i}.{opt}'), str(val))
-                    self.assertEqual(fixture.uci('get', f'wireless.default_radio{i}.ssid'),
-                                     'MX4300' if model in ('mx4300', 'homewrk') else 'MX4200')
+                    self.assertEqual(fixture.uci('get', f'wireless.default_radio{i}.ssid'), ssid)
+                calls = (fixture.root/'calls').read_text().splitlines()
+                self.assertEqual(sum(' show wireless' in line for line in calls), 1)
+                self.assertFalse(any('.ssid' in line for line in calls))
 
     def test_partial_set_commit_or_publish_failure_is_not_globally_committed(self):
         for opts in ({'fail': 'wireless.radio2.txpower'}, {'fail_commit': 'wireless'}, {'fail_publish': 'wireless'},
@@ -155,13 +246,7 @@ class RuntimeDefaultsTests(unittest.TestCase):
                 self.assertEqual(fixture.uci('get', 'system.@system[0].zonename'), 'Asia/Hong_Kong')
                 self.assertEqual(fixture.uci('get', 'system.@system[0].timezone'), 'HKT-8')
                 self.assertEqual(fixture.snapshot()['network'], previous['network'])
-                # When all ifaces point to radio2, only default_radio2 matches.
-                expected = previous['wireless']
-                if wifi.get('wrong_iface'):
-                    expected = b"ssid 'MX4300'".join(expected.rsplit(b"ssid 'MX4200'", 1))
-                else:
-                    expected = expected.replace(b"ssid 'MX4200'", b"ssid 'MX4300'")
-                self.assertEqual(fixture.snapshot()['wireless'].split(), expected.split())
+                self.assertEqual(fixture.snapshot()['wireless'], previous['wireless'])
                 fixture.wifi()
                 fixture.uci('set', 'wireless.default_radio0.ssid=Personal')
                 fixture.uci('set', 'system.@system[0].hostname=Personal')

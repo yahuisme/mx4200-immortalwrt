@@ -65,30 +65,17 @@ mx_uci set "system.@system[0].hostname=$HOSTNAME" || exit 1
 mx_uci set 'system.@system[0].zonename=Asia/Hong_Kong' || exit 1
 mx_uci set 'system.@system[0].timezone=HKT-8' || exit 1
 
-# Some PHYs may not exist yet. Keep system defaults independent of that, and
-# only rename recognizable default APs already emitted by the native generator.
+# The native generator names each new AP, including for late PHYs. Only apply
+# the RF presets here, once, if the complete layout is already present.
 if ! mx_defaults_stage wireless; then
     echo 'MX4200 defaults: wireless configuration unavailable; skipping Wi-Fi presets' >&2
     mx_defaults_commit system || exit 1
     exit 0
 fi
 
-set -- system
-case "$HOSTNAME" in
-    MX4300|HomeWRK)
-        radios="$(mx_uci show wireless | sed -n 's/^wireless\.\(radio[0-9][0-9]*\)=wifi-device$/\1/p')"
-        for radio in $radios; do
-            native_ap "$radio" || continue
-            [ "$(mx_uci get "wireless.default_$radio.ssid")" = MX4200 ] || continue
-            mx_uci set "wireless.default_$radio.ssid=MX4300" || exit 1
-            set -- system wireless
-        done
-        ;;
-esac
-
 if ! native_radio_layout; then
     echo 'MX4200 defaults: unrecognized Wi-Fi layout; skipping RF presets' >&2
-    mx_defaults_commit "$@" || exit 1
+    mx_defaults_commit system || exit 1
     exit 0
 fi
 

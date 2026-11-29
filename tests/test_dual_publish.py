@@ -39,15 +39,25 @@ if a[0] == 'api' and a[1].endswith('/git/ref/heads/main'):
     print('b'*40 if stale else os.environ['GITHUB_SHA']); sys.exit(0)
 if a[:2] == ['release', 'create']:
     second = a[2].startswith('MX4300-ImmortalWrt-')
+    if mode == 'late-extra' and not second:
+        (root/'firmware/mx4300-homewrk/extra.itb').write_bytes(b'not preflighted')
+    assets = []
+    for i, filename in enumerate(a[3:a.index('--target')], 1):
+        p = Path(filename)
+        if mode == 'changed-at-upload' and i == 1:
+            p.write_bytes(b'x' * p.stat().st_size)
+        payload = p.read_bytes()
+        assets.append(dict(id=(100 if second else 0) + i, name=p.name, size=len(payload),
+                           state='uploaded', digest='sha256:' + hashlib.sha256(payload).hexdigest()))
+        (root/f'asset-{assets[-1]["id"]}').write_bytes(payload)
+        if mode == 'local-unavailable-after-upload': p.unlink()
+    (root/(a[2] + '.json')).write_text(json.dumps(assets))
     sys.exit(19 if mode == 'create-error' or (second and mode == 'second-create-error') else 0)
 if a[0] == 'api' and '/releases/tags/' in a[1]:
     tag = unquote(a[1].split('/releases/tags/')[1])
     group = 'mx4300-homewrk' if tag.startswith('MX4300-ImmortalWrt-') else 'mx4200'
     if mode == 'verify-error' or (group == 'mx4300-homewrk' and mode == 'second-verify-error'): sys.exit(23)
-    directory = root/'firmware'/group
-    assets = [dict(id=i, name=p.name, size=p.stat().st_size, state='uploaded',
-                   digest='sha256:'+hashlib.sha256(p.read_bytes()).hexdigest())
-              for i,p in enumerate(sorted(p for p in directory.iterdir() if p.suffix in ('.bin','.ubi','.itb')), 1)]
+    assets = json.loads((root/(tag + '.json')).read_text())
     if mode == 'readback': sys.exit(8)
     if mode == 'bad-json': print('{'); sys.exit(0)
     if mode == 'missing': assets.pop()
@@ -72,7 +82,8 @@ if a[0] == 'api' and '/git/tags/' in a[1]:
     print(json.dumps(dict(object=dict(type='commit',sha=os.environ['GITHUB_SHA'])))); sys.exit(0)
 if a[0] == 'api' and '/releases/assets/' in a[1]:
     assert a[2:] == ['-H','Accept: application/octet-stream']
-    sys.stdout.buffer.write(b'wrong content' if mode == 'download-corrupt' else b'fixture image')
+    asset_id = int(a[1].rsplit('/', 1)[-1])
+    sys.stdout.buffer.write(b'wrong content' if mode == 'download-corrupt' else (root/f'asset-{asset_id}').read_bytes())
     sys.exit(8 if mode == 'download-failed' else 0)
 if a == ['api','--paginate','--slurp','repos/fixture/repo/releases?per_page=100']:
     print((root/'rows').read_text()); sys.exit(1 if mode == 'list' else 0)
@@ -191,7 +202,7 @@ def staged_fixture(base):
 def replay(base, pages, mode='fresh'):
     (base/'gh').write_text(STUB); (base/'gh').chmod(0o755)
     (base/'rows').write_text(json.dumps(pages))
-    result = subprocess.run(['bash','-eo','pipefail','-c',step('Publish firmware and prune releases')['run']],
+    result = subprocess.run(['bash','-e','-c',step('Publish firmware and prune releases')['run']],
         cwd=base, env=dict(os.environ, PATH=str(base)+':'+os.environ['PATH'], STUB_ROOT=str(base),
                           CASE=mode, GITHUB_SHA='a'*40, GITHUB_REPOSITORY='fixture/repo',
                           FIXTURE_RELEASE_IDS=json.dumps(RELEASE_IDS)),
@@ -201,6 +212,46 @@ def replay(base, pages, mode='fresh'):
 
 
 class DualPublicationTests(unittest.TestCase):
+    def test_readback_uses_preupload_bytes_not_the_current_local_files(self):
+        for mode in ('local-unavailable-after-upload', 'changed-at-upload'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp); pages = staged_fixture(base)
+                result, calls = replay(base, pages, mode)
+                if mode == 'changed-at-upload':
+                    self.assertNotEqual(result.returncode, 0, result.stderr)
+                    self.assertIn('Release asset digest mismatch', result.stderr)
+                    self.assertFalse(any(map(is_delete, calls)))
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual([a for a in calls if is_delete(a)], [release_delete(2), release_delete(4)])
+
+    def test_upload_uses_frozen_inventory_instead_of_globbing_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp); pages = staged_fixture(base)
+            result, calls = replay(base, pages, 'late-extra')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((base/'firmware/mx4300-homewrk/extra.itb').is_file())
+            creates = [a for a in calls if a[:2] == ['release','create']]
+            self.assertEqual(len(creates), 2)
+            self.assertNotIn('firmware/mx4300-homewrk/extra.itb', creates[1])
+            self.assertEqual([a for a in calls if is_delete(a)], [release_delete(2), release_delete(4)])
+
+    def test_streamed_readback_remains_required_without_remote_digest(self):
+        for mode in ('no-digest', 'download-corrupt', 'download-failed'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp); pages = staged_fixture(base)
+                result, calls = replay(base, pages, mode)
+                downloads = [a for a in calls if a[0] == 'api' and '/releases/assets/' in a[1]]
+                if mode == 'no-digest':
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(len(downloads), 9)
+                    self.assertEqual([a for a in calls if is_delete(a)], [release_delete(2), release_delete(4)])
+                else:
+                    self.assertNotEqual(result.returncode, 0, result.stderr)
+                    self.assertIn('Release asset download mismatch', result.stderr)
+                    self.assertTrue(downloads)
+                    self.assertFalse(any(map(is_delete, calls)))
+
     def test_old_release_replacement_under_same_tag_is_not_deleted(self):
         for mode, ids, diagnostic in (
                 ('old-replaced', [4], 'could not be reverified'),

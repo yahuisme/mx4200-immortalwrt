@@ -16,22 +16,27 @@ except ImportError:
     from build_profile import load
 
 
-def verify(tag, files, group=None):
+def expected_assets(path, group, tag):
+    """Read only the pre-upload proof, not firmware files or remote digests."""
     profile = load(Path(__file__).resolve().parents[1] / 'user/default')
-    names = list(profile['release_groups'][group]['images'] if group is not None else profile['images'])
-    expected = {Path(name).name: Path(name) for name in files}
-    if (not files or len(expected) != len(files)
-            or set(expected) != set(names)
-            or any(p.is_symlink() or not p.is_file() or not p.stat().st_size
-                   for p in expected.values())):
-        raise ValueError('Expected complete nonempty firmware image set')
-    if group == 'mx4300-homewrk':
-        try:
-            from .official_initramfs import load_record, verify as verify_official
-        except ImportError:
-            from official_initramfs import load_record, verify as verify_official
-        official = load_record('build-record/official-initramfs.json')
-        verify_official(expected[official['name']], official)
+    groups = profile['release_groups']
+    inventory = json.loads(Path(path).read_text())
+    if not isinstance(inventory, dict) or set(inventory) != set(groups) or group not in groups:
+        raise ValueError('Invalid frozen release groups')
+    for key, entry in inventory.items():
+        assets = entry.get('assets') if isinstance(entry, dict) else None
+        if (not isinstance(assets, dict) or set(assets) != set(groups[key]['images'])
+                or any(not isinstance(row, dict) or type(row.get('size')) is not int or row['size'] <= 0
+                       or not isinstance(row.get('digest'), str)
+                       or not re.fullmatch(r'sha256:[0-9a-f]{64}', row['digest']) for row in assets.values())):
+            raise ValueError('Invalid frozen release assets: ' + key)
+    if inventory[group].get('tag') != tag:
+        raise ValueError('Frozen release tag mismatch')
+    return inventory[group]['assets']
+
+
+def verify(tag, inventory, group):
+    expected = expected_assets(inventory, group, tag)
     workflow_sha = os.environ.get('GITHUB_SHA', '')
     if not re.fullmatch(r'[0-9a-f]{40}', workflow_sha):
         raise ValueError('GITHUB_SHA must be an explicit full commit SHA')
@@ -69,14 +74,14 @@ def verify(tag, files, group=None):
     if {asset['name'] for asset in assets} != set(expected):
         raise ValueError('Release asset names mismatch')
     for asset in assets:
-        path = expected[asset['name']]
-        if asset['state'] != 'uploaded' or asset['size'] != path.stat().st_size:
-            raise ValueError('Release asset state/size mismatch: ' + path.name)
-        with path.open('rb') as stream:
-            digest = 'sha256:' + hashlib.file_digest(stream, 'sha256').hexdigest()
+        name = asset['name']
+        row = expected[name]
+        if asset['state'] != 'uploaded' or type(asset['size']) is not int or asset['size'] != row['size']:
+            raise ValueError('Release asset state/size mismatch: ' + name)
+        digest = row['digest']
         if asset.get('digest'):
             if asset['digest'] != digest:
-                raise ValueError('Release asset digest mismatch: ' + path.name)
+                raise ValueError('Release asset digest mismatch: ' + name)
         else:
             # Older GitHub assets may lack digest metadata. Stream a readback,
             # avoiding another firmware-sized allocation or temporary artifact.
@@ -88,7 +93,7 @@ def verify(tag, files, group=None):
                     downloaded.update(chunk)
                 actual = 'sha256:' + downloaded.hexdigest()
                 if proc.wait() or actual != digest:
-                    raise ValueError('Release asset download mismatch: ' + path.name)
+                    raise ValueError('Release asset download mismatch: ' + name)
     print('Verified release title, tag commit, image names, count, sizes, uploaded state and SHA-256', file=sys.stderr)
     return release_id
 
@@ -96,8 +101,8 @@ def verify(tag, files, group=None):
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument('--group')
+    parser.add_argument('--group', required=True)
     parser.add_argument('tag')
-    parser.add_argument('files', nargs='+')
+    parser.add_argument('inventory')
     args = parser.parse_args()
-    print(verify(args.tag, args.files, args.group))
+    print(verify(args.tag, args.inventory, args.group))

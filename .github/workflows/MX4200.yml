@@ -230,7 +230,8 @@ jobs:
         docker_exec DK cat "$DK_OPENWRT/.config" > final.config
         docker_exec DK cat "$DK_OPENWRT/tmp/.packageinfo" > final.packageinfo
         python3 scripts/check_defaults.py final.config final.packageinfo user/default/config.diff
-        WRT_DATE="$(TZ=Asia/Hong_Kong date +'%y.%m.%d-%H.%M.%S')"
+        RELEASE_TIME="$(TZ=Asia/Hong_Kong date '+%y.%m.%d-%H.%M.%S|%Y-%m-%d %H:%M:%S %Z')"
+        IFS='|' read -r WRT_DATE BUILD_TIME <<< "$RELEASE_TIME"
         PROFILES=openwrt_bin/targets/qualcommax/ipq807x/profiles.json
         VERSION_CODE=$(jq -er .version_code "$PROFILES")
         [[ "$VERSION_CODE" =~ ^r([1-9][0-9]*)-[0-9a-f]+$ ]]
@@ -251,7 +252,6 @@ jobs:
         [[ "$OFFICIAL_VERSION" = "$SOURCE_VERSION" ]]
         python3 scripts/release_images.py stage openwrt_bin/targets firmware
         python3 scripts/official_initramfs.py firmware/mx4300-homewrk --record build-record/official-initramfs.json --resolved build-record/official-release.json
-        BUILD_TIME="$(TZ=Asia/Hong_Kong date '+%Y-%m-%d %H:%M:%S %Z')"
         for GROUP in mx4200 mx4300-homewrk; do
           case "$GROUP" in
             mx4200)
@@ -399,14 +399,22 @@ jobs:
         current_main
         # Validate BOTH local groups before any Release mutation. Metadata stays
         # in Actions artifacts; verify the unchanged official RAM FIT separately.
-        python3 - <<'PY'
+        proof=$(mktemp -d)
+        trap 'rm -rf -- "$proof"' EXIT
+        inventory="$proof/inventory.json"
+        python3 - "$inventory" <<'PY'
         import hashlib
         import json
         from pathlib import Path
         import re
+        import sys
+        from scripts.build_profile import load
         from scripts.official_initramfs import load_record, verify
-        profile = json.loads(Path('user/default/build.json').read_text())
+        profile = load(Path('user/default'))
         official = load_record('build-record/official-initramfs.json')
+        if (profile['external_images'] != [official['name']]
+                or official['name'] not in profile['release_groups'][official['group']]['images']):
+            raise ValueError('Official image must belong to its declared release group')
         verify(Path('firmware') / official['group'] / official['name'], official)
         # Bind staged native bytes to the collector before either publication.
         native = set(profile['images']) - set(profile['external_images'])
@@ -432,6 +440,7 @@ jobs:
                     or 'sha256:' + row['sha256'] != accepted.get('digest')):
                 raise ValueError('Native image differs from profiles metadata: ' + row['name'])
         suffixes = []
+        inventory = {}
         revision = metadata['version_code'].split('-', 1)[0]
         for group, device in [('mx4200', 'MX4200'), ('mx4300-homewrk', 'MX4300')]:
             directory = Path('firmware') / group
@@ -441,13 +450,18 @@ jobs:
             if (len(images) != len(expected) or {p.name for p in images} != expected
                     or any(p.is_symlink() or not p.is_file() or not p.stat().st_size for p in images)):
                 raise ValueError('Invalid staged release images: ' + group)
+            assets = {}
             for image in images:
-                if image.name in recorded:
+                if image.name == official['name']:
+                    size, digest = official['size'], 'sha256:' + official['sha256']
+                else:
                     row = recorded[image.name]
+                    size = image.stat().st_size
                     with image.open('rb') as stream:
                         digest = 'sha256:' + hashlib.file_digest(stream, 'sha256').hexdigest()
-                    if type(row.get('size')) is not int or row['size'] != image.stat().st_size or row.get('digest') != digest:
+                    if type(row.get('size')) is not int or row['size'] != size or row.get('digest') != digest:
                         raise ValueError('Staged image differs from build record: ' + image.name)
+                assets[image.name] = dict(size=size, digest=digest)
             tag = (directory / 'version.txt').read_text().strip()
             prefix = f'{device}-ImmortalWrt-{version}-{revision}-'
             if (not tag.startswith(prefix)
@@ -456,22 +470,24 @@ jobs:
                     or not (directory / 'release-notes.md').is_file()):
                 raise ValueError('Invalid staged release identity: ' + group)
             suffixes.append(tag.removeprefix(prefix))
+            inventory[group] = dict(tag=tag, assets=assets)
         if len(set(suffixes)) != 1:
             raise ValueError('Release groups must share revision and timestamp')
+        Path(sys.argv[1]).write_text(json.dumps(inventory))
         PY
-        shopt -s nullglob
         # A single build supplies two independent releases. Keep MX4200 as the
         # repository's latest download; the second group has its own tag.
         declare -A tags release_ids
         for GROUP in mx4200 mx4300-homewrk; do
           current_main
-          VERSION="$(cat "firmware/$GROUP/version.txt")"
-          RELEASE_TITLE="$(cat "firmware/$GROUP/title.txt")"
-          IMAGES=("firmware/$GROUP/"*.bin "firmware/$GROUP/"*.ubi "firmware/$GROUP/"*.itb)
+          VERSION=$(jq -er --arg group "$GROUP" '.[$group].tag' "$inventory")
+          names=$(jq -er --arg group "$GROUP" '.[$group].assets | keys[]' "$inventory")
+          mapfile -t IMAGES <<< "$names"
+          IMAGES=("${IMAGES[@]/#/firmware/$GROUP/}")
           LATEST=false
           [ "$GROUP" != mx4200 ] || LATEST=true
-          gh release create "$VERSION" "${IMAGES[@]}" --target "$GITHUB_SHA" --title "$RELEASE_TITLE" --notes-file "firmware/$GROUP/release-notes.md" --latest="$LATEST" --prerelease=false --draft=false
-          release_ids[$GROUP]=$(python3 scripts/verify_release.py --group "$GROUP" "$VERSION" "${IMAGES[@]}")
+          gh release create "$VERSION" "${IMAGES[@]}" --target "$GITHUB_SHA" --title "$VERSION" --notes-file "firmware/$GROUP/release-notes.md" --latest="$LATEST" --prerelease=false --draft=false
+          release_ids[$GROUP]=$(python3 scripts/verify_release.py --group "$GROUP" "$VERSION" "$inventory")
           tags[$GROUP]=$VERSION
         done
         # Plan retention for both verified groups from the same inventory.

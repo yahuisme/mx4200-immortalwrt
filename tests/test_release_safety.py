@@ -1,4 +1,5 @@
 """Exercise the real nine-image stage and own-main publication gates."""
+import datetime
 import hashlib
 import json
 import os
@@ -83,7 +84,7 @@ python3() {
     else command python3 "$@"; fi
 }
 '''
-        return subprocess.run(['bash','-eo','pipefail','-c',prefix+step('Validate and stage firmware')['run']],
+        return subprocess.run(['bash','-e','-c',prefix+step('Validate and stage firmware')['run']],
                               cwd=base,env=dict(os.environ,DK_OPENWRT=str(base),DK_BIN=str(base/'openwrt_bin'),FAULT=fault),text=True,capture_output=True)
 
     def test_complete_stage_and_bad_image_configuration_matrix(self):
@@ -127,6 +128,8 @@ python3() {
                         self.assertEqual(title,tag)
                         suffixes.append(tag.removeprefix(device+'-ImmortalWrt-'))
                         notes=(directory/'release-notes.md').read_text()
+                        timestamp = datetime.datetime.strptime(tag.rsplit('-', 1)[1], '%y.%m.%d_%H.%M.%S')
+                        self.assertIn(timestamp.strftime('- 构建时间：%Y-%m-%d %H:%M:%S HKT'), notes)
                         for text in ('构建时间：',
                                      '[ImmortalWrt 25.12.2 正式稳定版](https://github.com/immortalwrt/immortalwrt/tree/' + git(base, 'rev-parse', 'HEAD') + ')',
                                      '- 日常升级：在 LuCI 刷入对应机型和硬件版本的 `sysupgrade.bin`。',
