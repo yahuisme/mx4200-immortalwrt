@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -389,6 +390,23 @@ def verify_root(root, provenance):
                  'usr/lib/lua/luci/i18n/cpufreq.zh-cn.lmo'):
         if not (root / name).is_file() or not (root / name).stat().st_size:
             raise ValueError('Missing CPU performance runtime file: ' + name)
+    # Native v25.12.2 payloads: keep the CLI and CGI readable/executable
+    # and the language catalog and LuCI upgrade view readable in each root.
+    for package, name, required_mode in (
+        ('curl', 'usr/bin/curl', 0o555),
+        ('luci-base', 'www/cgi-bin/luci', 0o555),
+        ('luci-i18n-base-zh-cn', 'usr/lib/lua/luci/i18n/base.zh-cn.lmo', 0o444),
+        ('luci-mod-system', 'www/luci-static/resources/view/system/flash.js', 0o444),
+    ):
+        if not installed.get(package):
+            raise ValueError('Missing standard firmware package: ' + package)
+        try:
+            info = (root / name).lstat()
+        except FileNotFoundError:
+            raise ValueError('Invalid standard firmware file: ' + name) from None
+        if (not stat.S_ISREG(info.st_mode) or not info.st_size or
+                info.st_mode & required_mode != required_mode):
+            raise ValueError('Invalid standard firmware file: ' + name)
     for row in record['packages']:
         if installed.get(row['name']) != row['version']:
             raise ValueError('Missing or wrong official APK version: ' + row['name'])

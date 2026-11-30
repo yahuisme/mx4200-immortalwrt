@@ -285,9 +285,12 @@ jobs:
     - name: Check download cache changes
       id: dl_changed
       run: |
-        # Runner owns GITHUB_OUTPUT; sudo only reads container-owned downloads.
-        # shellcheck disable=SC2024
-        sudo python3 scripts/dlcache.py check dlcache "$RUNNER_TEMP/dlcache-before.json" --restored '${{ steps.dl_restore.outputs.matched-key }}' >> "$GITHUB_OUTPUT"
+        # Publish the result only after a successful comparison.
+        if ! change=$(sudo python3 scripts/dlcache.py check dlcache "$RUNNER_TEMP/dlcache-before.json" --restored '${{ steps.dl_restore.outputs.matched-key }}'); then
+          echo '::warning::Download cache comparison failed; skipping its save.'
+          change=save=false
+        fi
+        printf '%s\n' "$change" >> "$GITHUB_OUTPUT"
 
     # One standard writer: 10 GB repository budget including legacy entries.
     # Count all own generations and unknown/legacy entries on each admission.

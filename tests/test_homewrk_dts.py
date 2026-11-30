@@ -108,6 +108,54 @@ class HomewrkDtsTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(path.read_text(), changed)
 
+    def test_direct_nand_child_must_remain_active_on_each_pass(self):
+        from scripts.homewrk_dts import GUARD, prepare
+        stable = Path('target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq8174-homewrk.dts')
+        reg = '\n\tnand@0 {\n\t\treg = <0>;'
+        for relative, fixture in ((stable, FIXTURE.with_name('stable-homewrk.dts')), (DTS, FIXTURE)):
+            with self.subTest(layout=relative), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / relative
+                path.parent.mkdir(parents=True)
+                original = fixture.read_text()
+                self.assertIn(reg, original)
+                # Comments and quoted or vendor-namespaced decoys do not set
+                # status on the NAND; the separate disabled guard must remain.
+                path.write_text(original.replace(reg, reg + '\n\t\t/* status = "disabled"; */'
+                                                 '\n\t\tvendor,status = "disabled";'
+                                                 '\n\t\tfixture = "status = \\"disabled\\";";', 1))
+                prepare(tmp)
+                prepared = path.read_text()
+                self.assertIn(GUARD, prepared)
+                mtime = path.stat().st_mtime_ns
+                prepare(tmp)
+                self.assertEqual(path.read_text(), prepared)
+                self.assertEqual(path.stat().st_mtime_ns, mtime)
+                explicit = prepared.replace(reg, reg + '\n\t\tstatus = "okay";', 1)
+                path.write_text(explicit)
+                prepare(tmp)
+                self.assertEqual(path.read_text(), explicit)
+
+                path.write_text(original)
+                prepare(tmp)
+                for text in (original, path.read_text()):
+                    for fault, changed in (
+                        ('disabled', reg + '\n\t\tstatus = "disabled";'),
+                        ('empty-status', reg + '\n\t\tstatus;'),
+                        ('wrong-reg', reg.replace('<0>', '<1>')),
+                        ('missing-reg', reg.replace('reg = <0>;', '/* reg = <0>; */')),
+                        ('delete-reg', reg + '\n\t\t/delete-property/ reg;'),
+                    ):
+                        with self.subTest(guarded=GUARD in text, fault=fault):
+                            bad = text.replace(reg, changed, 1)
+                            self.assertNotEqual(bad, text)
+                            path.write_text(bad)
+                            before = path.stat()
+                            with self.assertRaisesRegex(ValueError, 'HomeWRK NAND child changed'):
+                                prepare(tmp)
+                            self.assertEqual(path.read_text(), bad)
+                            self.assertEqual(path.stat().st_mtime_ns, before.st_mtime_ns)
+                            self.assertEqual(path.stat().st_mode, before.st_mode)
+
     def test_factory_cell_must_be_under_nand_partition_on_each_pass(self):
         from scripts.homewrk_dts import GUARD, prepare
         for layout in ('stable', 'newer'):

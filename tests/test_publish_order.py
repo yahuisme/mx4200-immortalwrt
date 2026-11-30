@@ -118,7 +118,6 @@ docker_exec() {
     fi
 }
 sudo() {
-    if [ "$FAULT" = fingerprint ] && [ "${2:-}" = scripts/dlcache.py ] && [ "${3:-}" = check ]; then return 17; fi
     "$@"
 }
 export -f make docker_exec sudo python3 git official_download
@@ -127,6 +126,8 @@ export -f make docker_exec sudo python3 git official_download
                             str(base/'dlcache'), str(base/'dlcache-before.json')], check=True,
                            capture_output=True)
             (base/'dlcache/new-download').write_bytes(b'fixture download')
+            if fault == 'fingerprint':
+                (base/'dlcache/unsupported-entry').symlink_to('new-download')
             values = {'steps.tc_repair.outputs.save': repair, 'steps.tb_repair.outputs.save': repair,
                       # A raw action hit can be rejected during extraction.
                       'steps.tc.outputs.cache-hit': 'true', 'steps.tb.outputs.cache-hit': 'true',
@@ -138,7 +139,7 @@ export -f make docker_exec sudo python3 git official_download
                       'steps.inputs.outputs.key': 'tc-v1-mx4200-arm64-new',
                       'steps.gh.outputs.cache-primary-key': 'cc-v1-mx4200-arm64.new',
                       'steps.dl.outputs.cache-primary-key': 'dl-v1-mx4200-arm64.new',
-                      'steps.dl_restore.outputs.matched-key': '',
+                      'steps.dl_restore.outputs.matched-key': 'dl-v1-mx4200-arm64.old' if fault == 'fingerprint' else '',
                       'steps.stage.outcome': 'skipped'}
             successful, cancelled = fault != 'environment', False
             outcomes, executed, logs = {}, [], []
@@ -168,7 +169,7 @@ export -f make docker_exec sudo python3 git official_download
                     continue
                 executed.append(name)
                 if 'run' in item:
-                    result = subprocess.run(['bash', '-eo', 'pipefail', '-c', prefix + render(item['run'], values)],
+                    result = subprocess.run(['bash', '-e', '-c', prefix + render(item['run'], values)],
                                             cwd=base, env=dict(env, **render_env(item, values)), text=True, capture_output=True)
                     rc = result.returncode
                     logs.append(name + '\n' + result.stdout + result.stderr)
@@ -250,15 +251,25 @@ export -f make docker_exec sudo python3 git official_download
                 self.assertFalse(any(call[:2] == ['release', 'create']
                                      for call in inventory['calls']), log)
 
-    def test_download_cache_fingerprint_failure_does_not_block_publication(self):
+    def test_download_cache_fingerprint_failure_disables_only_download_saves(self):
         outcomes, executed, inventory, log = self.replay('fingerprint')
         self.assertLess(executed.index('Validate and stage firmware'),
                         executed.index('Check download cache changes'))
         self.assertEqual(outcomes['Compile firmware'], 'success', log)
         self.assertEqual(outcomes['Validate and stage firmware'], 'success', log)
-        self.assertEqual(outcomes['Check download cache changes'], 'failure', log)
-        self.assertEqual(outcomes['Check download cache budget'], 'skipped', log)
+        self.assertEqual(outcomes['Check download cache changes'], 'success', log)
+        self.assertIn('unsupported linked download', log)
+        self.assertIn('::warning::Download cache comparison failed; skipping its save.', log)
+        for name in ('Check download cache budget', 'Save download cache', 'Prune old download caches'):
+            self.assertEqual(outcomes[name], 'skipped', log)
+        for name in ('Save compiler cache', 'Save toolchain cache', 'Save compiler bootstrap',
+                     'Collect build record', 'Upload build record'):
+            self.assertEqual(outcomes[name], 'success', log)
         self.assertEqual(outcomes['Publish firmware and prune releases'], 'success', log)
+        self.assertEqual(outcomes['job'], 'success', log)
+        self.assertEqual({item['key'] for item in inventory['entries']},
+                         {'cc-v1-mx4200-arm64.new', 'tc-v1-mx4200-arm64-new',
+                          'tb-v1-mx4200-arm64-new', 'dl-v1-mx4200-arm64.old'}, log)
         self.assertEqual(len([c for c in inventory['calls'] if c[:2] == ['release', 'create']]), 2)
 
     def test_failed_download_pack_preserves_publication_and_old_seed(self):

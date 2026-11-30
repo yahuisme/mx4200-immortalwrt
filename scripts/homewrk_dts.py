@@ -24,7 +24,7 @@ def node_references(active, names):
 
 def properties(block, name):
     return [m[1].strip() for m in re.finditer(
-        QUOTED + rf'|(?<![\w-]){name}\s*=\s*((?:{QUOTED}|[^";])*)\s*;', block) if m[1] is not None]
+        QUOTED + rf'|(?<![\w,.+?#-]){name}\s*=\s*((?:{QUOTED}|[^";])*)\s*;', block) if m[1] is not None]
 
 
 def mask_comments(source):
@@ -121,10 +121,19 @@ def prepare(root):
         raise ValueError('HomeWRK partition layout changed; review MAC protection')
     # Match the direct partition child: NAND properties may contain quoted
     # braces, but a real opening or closing brace before partitions is drift.
-    partition = re.match(r'(?:[^"{}]|"(?:\\.|[^"\\])*")*?^\t\tpartitions\s*\{\s*'
+    partition = re.match(rf'((?:[^"{{}}]|{QUOTED})*?)^\t\tpartitions\s*\{{\s*'
                          r'compatible = "qcom,smem-part";', nand, re.M)
     if partition is None:
         raise ValueError('HomeWRK partition layout changed; review MAC protection')
+    # Linux probes available children of the controller. Inspect only the
+    # real NAND's properties, not the intentionally disabled sibling guard.
+    nand_props = partition[1]
+    reg = properties(nand_props, 'reg')
+    unsupported = QUOTED + r'|(/delete-property/\s+(?:status|reg)\s*;|(?<![\w,.+?#-])status\s*;)'
+    if (properties(nand_props, 'status') not in ([], ['"okay"'], ['"ok"']) or
+            len(reg) != 1 or not re.fullmatch(r'<\s*(?:0+|0[xX]0+)\s*>', reg[0]) or
+            any(match[1] for match in re.finditer(unsupported, nand_props))):
+        raise ValueError('HomeWRK NAND child changed; review MAC protection')
     # Existing cells are not enough: validate the complete factory mapping on
     # repeat preparation and newer layouts before accepting the NAND guard.
     cell_pattern = (r'\s*partition-devinfo\s*\{\s*label = "devinfo";\s*read-only;\s*'

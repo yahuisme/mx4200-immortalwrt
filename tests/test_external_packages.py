@@ -28,6 +28,13 @@ CPU_FILES = ('www/luci-static/resources/view/cpufreq.js',
              'usr/lib/lua/luci/i18n/cpufreq.zh-cn.lmo')
 RUNTIME_FILES = ('etc/config/homeproxy', 'usr/share/luci/menu.d/luci-app-homeproxy.json',
                  'usr/lib/lua/luci/i18n/homeproxy.zh-cn.lmo')
+# v25.12.2 paths and modes observed in formal sysupgrade roots.
+NATIVE_PAYLOAD = {
+    'curl': ('usr/bin/curl', 0o755),
+    'luci-base': ('www/cgi-bin/luci', 0o755),
+    'luci-i18n-base-zh-cn': ('usr/lib/lua/luci/i18n/base.zh-cn.lmo', 0o644),
+    'luci-mod-system': ('www/luci-static/resources/view/system/flash.js', 0o644),
+}
 
 
 def helper():
@@ -493,7 +500,7 @@ class ExternalPackageTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('Unknown Advanced Reboot device scope', result.stderr)
 
-    def test_native_stable_device_rule_rejects_final_advanced_reboot_residue(self):
+    def test_native_stable_device_rule_verifies_the_final_root(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.copy_source(root)
@@ -507,41 +514,73 @@ class ExternalPackageTests(unittest.TestCase):
             apps = 'luci-app-advanced-reboot luci-i18n-advanced-reboot-zh-cn'
             menu = 'usr/share/luci/menu.d/luci-app-advanced-reboot.json'
             common = root / 'root.orig-test'
-            base_db = 'P:base-files\nV:1\n\n'
+            module = helper()
+            packages = [dict(name=pkg, version='1', repository=tag)
+                        for tag, repo in module.REPOSITORIES.items() for pkg in repo['packages']]
+            base_db = ''.join(f'P:{pkg}\nV:1\n\n' for pkg in (
+                'base-files', *SOURCE_PACKAGES, *CPU_PACKAGES, *NATIVE_PAYLOAD,
+                *(row['name'] for row in packages)))
+            (common / 'etc/apk').mkdir(parents=True)
+            (common / 'etc/apk/world').write_text(''.join(
+                f"{row['name']}@{row['repository']}\n" for row in packages))
+            keys = []
+            for tag in module.REPOSITORIES:
+                key = root / 'files/etc/apk/keys' / (tag + '.pem')
+                key.parent.mkdir(parents=True, exist_ok=True)
+                key.write_text('fixture, not a signing key\n')
+                keys.append(dict(name=tag, key_sha256=hashlib.sha256(key.read_bytes()).hexdigest()))
+            provenance = root / '.external-packages/provenance.json'
+            provenance.parent.mkdir()
+            provenance.write_text(json.dumps(dict(packages=packages, repositories=keys)))
             db = common / 'lib/apk/db/installed'
             db.parent.mkdir(parents=True)
             db.write_text(base_db + ''.join(f'P:{pkg}\nV:1\n\n' for pkg in apps.split()))
             (root / 'without-advanced').write_text(base_db)
             for name in (menu, 'usr/share/rpcd/acl.d/luci-app-advanced-reboot.json',
                          'www/luci-static/resources/view/system/advanced-reboot.js',
-                         'usr/lib/lua/luci/i18n/advanced-reboot.zh-cn.lmo'):
+                         'usr/lib/lua/luci/i18n/advanced-reboot.zh-cn.lmo',
+                         *RUNTIME_FILES, *CPU_FILES, 'usr/bin/sing-box',
+                         *(name for name, _ in NATIVE_PAYLOAD.values())):
                 path = common / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('{}\n')
+            (common / 'usr/bin/sing-box').chmod(0o755)
+            for name, mode in NATIVE_PAYLOAD.values():
+                (common / name).chmod(mode)
             apk = root / 'apk'
             apk.write_text('#!/bin/sh\n'
                            'case " $* " in\n'
                            '  *" del "*) echo del >> calls; [ "$FAIL_DEL" != yes ] || exit 9;\n'
                            '    cp without-advanced "$1/lib/apk/db/installed" &&\n'
                            '    find "$1" -name "*advanced-reboot*" -type f -delete;;\n'
-                           '  *" add "*) echo add >> calls;;\n'
+                           '  *" add "*) echo add >> calls;\n'
+                           '    if [ -n "$LOSE_PACKAGE" ]; then\n'
+                           '      awk -v pkg="$LOSE_PACKAGE" \'BEGIN { RS=""; ORS="\\n\\n" } $1 != "P:" pkg\' \\\n'
+                           '        "$1/lib/apk/db/installed" > after-add && mv after-add "$1/lib/apk/db/installed";\n'
+                           '    fi;;\n'
                            '  *) exit 2;;\nesac\n')
             apk.chmod(0o755)
-            native_rootfs = (root / 'include/rootfs.mk').read_text()
-            overlay = native_rootfs[native_rootfs.index('define prepare_rootfs\n'):
-                                   native_rootfs.index('\t@mkdir -p $(1)/etc/rc.d')]
+            native_rootfs = (root / 'include/rootfs.mk').read_text().replace(
+                '/cache-scripts/external_packages.py', str(ROOT / 'scripts/external_packages.py'))
+            start = native_rootfs.index('define prepare_rootfs\n')
+            end = native_rootfs.index('\nendef', start)
+            postinstall = native_rootfs.index('\t@( \\\n', start)
+            # Retain native overlay and final checks; no target postinst scripts run.
+            prepare_rootfs = native_rootfs[start:postinstall] + native_rootfs[native_rootfs.index('\n\n', postinstall):end]
             (root / 'harness.mk').write_text(
                 f'TOPDIR:={root}\nKDIR:={root}\nTARGET_DIR_ORIG:=root.orig-test\n'
                 'CONFIG_USE_APK:=y\nCP:=cp -a\nMKHASH:=./hash\nTARGET_PER_DEVICE_ROOTFS:=1\n'
                 'file_copy = cp -a $(1) $(2)\napk = ./apk $(1)\nDEVICE_CHECK_PROFILE = y\n'
-                + overlay + 'endef\n' + mkfs + mapping + '\n'
+                'XARGS:=xargs -r\n' + prepare_rootfs + '\nendef\n' + mkfs + mapping + '\n'
                 f'DEVICE_PACKAGES:=native-extra {" ".join("-" + pkg for pkg in apps.split())}\n'
                 '$(eval $(call Device/Check/Common,linksys_homewrk))\n'
+                'DEVICE_PACKAGES:=native-extra kmod-hci-uart\n'
+                '$(foreach model,mx4200v1 mx4200v2,$(eval $(call Device/Check/Common,linksys_$(model))))\n'
                 'DEVICE_PACKAGES:=native-extra\n'
-                '$(foreach model,mx4200v1 mx4200v2 mx4300,$(eval $(call Device/Check/Common,linksys_$(model))))\n'
+                '$(eval $(call Device/Check/Common,linksys_mx4300))\n'
                 'ifeq ($(DEVICE_OVERRIDE),yes)\nROOTFS_ID/linksys_mx4200v1:=$(ROOTFS_ID/linksys_homewrk)\nendif\n'
                 'homewrk: target-dir-$(ROOTFS_ID/linksys_homewrk)\n'
-                'other: target-dir-$(ROOTFS_ID/linksys_mx4200v1)\n'
+                '$(foreach model,mx4200v1 mx4200v2 mx4300,$(eval $(model): target-dir-$(ROOTFS_ID/linksys_$(model))))\n'
                 'unknown: target-dir-unmapped\n'
                 'ambiguous: target-dir-$(ROOTFS_ID/linksys_homewrk)\n'
                 + device + '\nFORCE:\n')
@@ -557,9 +596,25 @@ class ExternalPackageTests(unittest.TestCase):
                 self.assertEqual(log.read_text().splitlines() if log.exists() else [], calls, result.stderr)
                 return result
 
-            for target, calls in (('homewrk', ['del', 'add']), ('other', ['add'])):
+            for target in ('homewrk', 'mx4200v1', 'mx4200v2', 'mx4300'):
+                calls = ['del', 'add'] if target == 'homewrk' else ['add']
                 result = run(target, calls=calls)
                 self.assertEqual(result.returncode, 0, result.stderr)
+                for pkg in NATIVE_PAYLOAD:
+                    with self.subTest(model=target, package=pkg):
+                        result = run(target, 'LOSE_PACKAGE=' + pkg, calls=calls)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn('Missing standard firmware package: ' + pkg, result.stderr)
+                # A valid common root can lose a key file during the native overlay.
+                for name, _ in NATIVE_PAYLOAD.values():
+                    with self.subTest(model=target, file=name):
+                        invalid = root / 'files' / name
+                        invalid.parent.mkdir(parents=True, exist_ok=True)
+                        invalid.touch()
+                        result = run(target, calls=calls)
+                        invalid.unlink()
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn('Invalid standard firmware file: ' + name, result.stderr)
             result = run('homewrk', 'FAIL_DEL=yes', calls=['del', 'add'])
             self.assertNotEqual(result.returncode, 0, 'native Make ignored apk del failure and accepted residue')
             self.assertIn('HomeWRK Advanced Reboot residue', result.stderr)
@@ -760,7 +815,7 @@ class ExternalPackageTests(unittest.TestCase):
             root = Path(tmp)
             packages = [dict(name=name, version='fixture-version', repository=tag)
                         for tag, repo in module.REPOSITORIES.items() for name in repo['packages']]
-            installed = {name: 'fixture-version' for name in SOURCE_PACKAGES + CPU_PACKAGES}
+            installed = {name: 'fixture-version' for name in (*SOURCE_PACKAGES, *CPU_PACKAGES, *NATIVE_PAYLOAD)}
             installed.update({row['name']: row['version'] for row in packages})
             def write_installed():
                 (root / 'lib/apk/db/installed').write_text(''.join(
@@ -783,10 +838,29 @@ class ExternalPackageTests(unittest.TestCase):
                 keys.append(dict(name=tag, key_sha256=hashlib.sha256(key.read_bytes()).hexdigest()))
             for name in RUNTIME_FILES + CPU_FILES:
                 put(name)
+            for name, mode in NATIVE_PAYLOAD.values():
+                put(name).chmod(mode)
             core = put('usr/bin/sing-box', b'not a compiled core; never executed\n')
             core.chmod(0o755)
             provenance = put('provenance.json', json.dumps(dict(packages=packages, repositories=keys)).encode())
             self.assertEqual(module.verify_root(root, provenance), installed)
+            for name, mode in NATIVE_PAYLOAD.values():
+                path = root / name
+                with self.subTest(missing=name):
+                    path.unlink()
+                    try:
+                        with self.assertRaisesRegex(ValueError, 'Invalid standard firmware file: ' + name):
+                            module.verify_root(root, provenance)
+                    finally:
+                        put(name).chmod(mode)
+                if mode & 0o111:
+                    with self.subTest(nonexecutable=name):
+                        path.chmod(0o644)
+                        try:
+                            with self.assertRaisesRegex(ValueError, 'Invalid standard firmware file: ' + name):
+                                module.verify_root(root, provenance)
+                        finally:
+                            path.chmod(mode)
             for name in CPU_PACKAGES:
                 with self.subTest(cpu_package=name):
                     version = installed.pop(name)
