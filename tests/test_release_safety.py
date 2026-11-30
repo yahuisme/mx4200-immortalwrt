@@ -234,7 +234,7 @@ python3() {
                 self.assertFalse(list((base / 'firmware').glob('*/title.txt')))
 
     def test_own_main_freshness_before_create_and_prune(self):
-        from test_dual_publish import is_delete, release_delete, replay, staged_fixture
+        from test_dual_publish import OLD_MX4200, OLD_MX4300, is_delete, paired_deletes, replay, staged_fixture
         cases=('fresh','annotated','stale','error','empty','malformed','advance','recheck-error',
                'create-error','verify-error','title-error','tag-error','tag-ref-error')
         for case in cases:
@@ -247,13 +247,14 @@ python3() {
                 self.assertEqual(result.returncode==0,case in ('fresh','annotated','stale','advance'),result.stderr)
                 self.assertEqual(len(creates),2 if case in ('fresh','annotated','advance','recheck-error') else
                                  0 if case in ('stale','error','empty','malformed') else 1)
-                self.assertEqual(len(gates),6 if case in ('fresh','annotated') else
+                self.assertEqual(len(gates),8 if case in ('fresh','annotated') else
                                  4 if case in ('advance','recheck-error') else
                                  1 if case in ('stale','error','empty','malformed') else 2)
                 tag_refs=[a for a in calls if a[0]=='api' and '/git/ref/tags/' in a[1]]
-                self.assertEqual(len(tag_refs),2 if case in ('fresh','annotated','advance','recheck-error') else
+                self.assertEqual(len(tag_refs),4 if case in ('fresh','annotated') else
+                                 2 if case in ('advance','recheck-error') else
                                  1 if case in ('tag-error','tag-ref-error') else 0)
                 self.assertEqual(deletes,
-                                 [release_delete(2), release_delete(4)]
+                                 paired_deletes((2, OLD_MX4200), (4, OLD_MX4300))
                                  if case in ('fresh','annotated') else [])
                 self.assertTrue(all('immortalwrt/immortalwrt' not in ' '.join(a) for a in calls))

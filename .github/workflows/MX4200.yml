@@ -494,10 +494,14 @@ jobs:
           tags[$GROUP]=$VERSION
         done
         # Plan retention for both verified groups from the same inventory.
+        select_old_releases() {
+          python3 scripts/release_retention.py "${tags[mx4200]}" "${tags[mx4300-homewrk]}" \
+            "${release_ids[mx4200]}" "${release_ids[mx4300-homewrk]}"
+        }
+        release_inventory="repos/$GITHUB_REPOSITORY/releases?per_page=100"
         current_main
-        if releases=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100") &&
-          old_releases=$(python3 scripts/release_retention.py "${tags[mx4200]}" "${tags[mx4300-homewrk]}" \
-            "${release_ids[mx4200]}" "${release_ids[mx4300-homewrk]}" <<< "$releases"); then
+        if releases=$(gh api --paginate --slurp "$release_inventory") &&
+          old_releases=$(select_old_releases <<< "$releases"); then
           while IFS=$'\t' read -r id tag published; do
             [ -n "$id" ] || continue
             endpoint="repos/$GITHUB_REPOSITORY/releases/$id"
@@ -506,10 +510,30 @@ jobs:
               echo "::warning::Release $tag (ID $id) could not be reverified; retaining it"
               continue
             fi
+            # Observe the raw ref (not the peeled commit of an annotated tag).
+            if ! tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha') ||
+              ! [[ "$tag_sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
+              echo "::warning::Could not read the Git ref for $tag; retaining tag"
+              tag_sha=
+            fi
             current_main
-            # Use the same ID even if the tag has since been reused. Leave all
-            # Git tags intact: deleting a tag is a separate, unconditional write.
-            gh api --method DELETE "$endpoint" || echo "::warning::Failed to delete release $tag (ID $id)"
+            if ! gh api --method DELETE "$endpoint"; then
+              echo "::warning::Failed to delete release $tag (ID $id)"
+              continue
+            fi
+            [ -n "$tag_sha" ] || continue
+            # Check every Release, including drafts and prereleases. The lease
+            # protects ref changes, not concurrent Release writes or same-SHA reuse.
+            if ! releases=$(gh api --paginate --slurp "$release_inventory") ||
+              ! select_old_releases <<< "$releases" >/dev/null ||
+              ! jq -e --arg tag "$tag" 'all(.[][]; .tag_name != $tag)' <<< "$releases" >/dev/null; then
+              echo "::warning::Release inventory unavailable, inconsistent, or still uses $tag; retaining tag"
+              continue
+            fi
+            current_main
+            ref="refs/tags/$tag"
+            git push --no-follow-tags --force-with-lease="$ref:$tag_sha" origin ":$ref" ||
+              echo "::warning::Failed to delete Git tag $tag with lease"
           done <<< "$old_releases"
         else
           echo '::warning::Release inventory unavailable or inconsistent; retaining both groups'

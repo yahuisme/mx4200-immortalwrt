@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from test_dual_publish import GROUPS, TAG_SUFFIX, full_page, is_delete, release_delete, staged_fixture
+from test_dual_publish import GROUPS, TAG_SUFFIX, full_page, is_delete, paired_deletes, release_delete, staged_fixture
 from test_dual_publish import replay as replay_publish
 from test_dual_publish import row as api_row
 
@@ -14,6 +14,10 @@ OLD = 'MX4200-ImmortalWrt-25.12.2-r100-26.11.01_00.00.00'
 
 def row(tag, rank, **kwargs):
     return api_row(tag, rank, published_at=f'2026-10-{rank:02}T00:00:00Z') | kwargs
+
+
+def paired_rows(rows):
+    return paired_deletes(*((r['id'], r['tag_name']) for r in rows))
 
 
 class ReleaseRetention(unittest.TestCase):
@@ -39,7 +43,7 @@ class ReleaseRetention(unittest.TestCase):
         result, deleted = self.replay([full_page([current[0], older[0], *protected]),
                                        [current[1], older[1]]])
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(deleted, [release_delete(r['id']) for r in older])
+        self.assertEqual(deleted, paired_rows(older))
 
     def test_uncertain_dual_inventory_never_prunes_either_group(self):
         current = [row(tag, rank) for rank, tag in enumerate(CURRENT, 10)]
@@ -70,14 +74,14 @@ class ReleaseRetention(unittest.TestCase):
                 self.assertEqual(deleted, [])
         result, deleted = self.replay(pages, 'no-digest')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(deleted, [release_delete(9), release_delete(1)])
+        self.assertEqual(deleted, paired_deletes((9, PREVIOUS), (1, OLD)))
 
     def test_same_tag_replacement_in_either_group_protects_both_histories(self):
         current = [row(tag, rank) for rank, tag in enumerate(CURRENT, 10)]
         old = row(OLD, 8)
         result, deleted = self.replay([[*current, old]])
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(deleted, [release_delete(old['id'])])
+        self.assertEqual(deleted, paired_rows([old]))
         for index in range(len(current)):
             with self.subTest(tag=CURRENT[index]):
                 rows = current.copy()
@@ -97,7 +101,7 @@ class ReleaseRetention(unittest.TestCase):
             rows.extend(older)
             result, deleted = self.replay([rows])
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(deleted, [release_delete(r['id']) for r in older])
+            self.assertEqual(deleted, paired_rows(older))
 
     def test_pagination_publication_order_and_protected_releases(self):
         first = full_page([row(OLD, 1), row('Other_keep', 20),
@@ -106,7 +110,7 @@ class ReleaseRetention(unittest.TestCase):
                          row('MX4200_ImmortalWrt_26.11.11-00.00.00_r82', 22, prerelease=True)]]
         result, deleted = self.replay(pages)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(deleted, [release_delete(1), release_delete(9)])
+        self.assertEqual(deleted, paired_deletes((1, OLD), (9, PREVIOUS)))
 
     def test_failures_never_delete_from_partial_inventory(self):
         pages = [[row(CURRENT[0], 10), row(CURRENT[1], 11), row(PREVIOUS, 9), row(OLD, 1)]]
