@@ -36,11 +36,14 @@ class CachePublicationIntegrationTests(unittest.TestCase):
     def replay(self, fault, tc_hit='false', tb_hit='false', repair='true'):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            release.ReleaseTests().fixture(base)
+            output, profiles = release.ReleaseTests().fixture(base)
             (base / "bin").symlink_to(base / "openwrt_bin")
             prepare(base)
             sha = subprocess.check_output(['git', '-C', str(base), 'rev-parse', '--verify', 'HEAD'], text=True)
             (base / 'build-record/source-sha.txt').write_text(sha)
+            profiles['version_code'] = 'r123-' + sha.strip()[:10]
+            (base / 'build-record/source-revision.txt').write_text(profiles['version_code'] + '\n')
+            (output / 'profiles.json').write_text(json.dumps(profiles))
             if fault == 'metadata':
                 (base / '.external-packages/provenance.json').unlink()
             if fault == 'validation':

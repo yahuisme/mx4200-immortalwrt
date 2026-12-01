@@ -74,28 +74,29 @@ jobs:
         docker_exec DK bash -e -c '
           . $DK_PROFILE/settings.ini
           [[ $REPO_URL && $REPO_REF ]] || { echo "::error::Missing REPO_URL or REPO_REF"; exit 1; }
-          [[ $REPO_URL = https://github.com/immortalwrt/immortalwrt.git && $REPO_REF = latest-release ]] || { echo "::error::Expected latest official ImmortalWrt stable release"; exit 1; }
+          [[ $REPO_URL = https://github.com/immortalwrt/immortalwrt.git && $REPO_REF = master ]] || { echo "::error::Expected official ImmortalWrt master"; exit 1; }
           umask 022
           git config --global tar.umask 0022
           mkdir -p $DK_OPENWRT
           cd $DK_OPENWRT
           if [ ! -d .git ]; then git init; fi
           git remote set-url origin $REPO_URL 2>&- || git remote add origin $REPO_URL
-          SOURCE_TAG=$(python3 /cache-scripts/official_release.py /build-record/official-release.json)
-          [[ "$SOURCE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::No stable release tag found"; exit 1; }
-          SOURCE_REF="refs/tags/$SOURCE_TAG"
+          SOURCE_REF="refs/heads/$REPO_REF"
           echo "SOURCE_REF=$SOURCE_REF"
-          git fetch --depth=1 --no-tags origin "$SOURCE_REF"
-          git checkout -f --detach FETCH_HEAD
+          # Native getver uses the full history and the branch upstream.
+          FETCH_ARGS=(--no-tags)
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then FETCH_ARGS+=(--unshallow); fi
+          git fetch "${FETCH_ARGS[@]}" origin "+$SOURCE_REF:refs/remotes/origin/master"
+          git checkout -f -B master refs/remotes/origin/master
+          git branch --set-upstream-to=origin/master master
           SOURCE_SHA=$(git rev-parse --verify HEAD)
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          printf "%s\n" "$SOURCE_TAG" > /build-record/source-tag.txt
           printf "%s\n" "$SOURCE_REF" > /build-record/source-ref.txt
           printf "%s\n" "$SOURCE_SHA" > /build-record/source-sha.txt
           # Remove ALL builder-preseeded patches, feeds, overlays and ABI files.
           git clean -ffdx
           SOURCE_REV=$(./scripts/getver.sh)
-          [[ -s version && "$SOURCE_REV" =~ ^r[1-9][0-9]*-[0-9a-f]+$ ]] || { echo "::error::Invalid official revision: $SOURCE_REV"; exit 1; }
+          [[ "$SOURCE_REV" =~ ^r[1-9][0-9]*-[0-9a-f]+$ ]] || { echo "::error::Invalid official revision: $SOURCE_REV"; exit 1; }
           printf "%s\n" "$SOURCE_REV" > /build-record/source-revision.txt
           mountpoint $DK_BIN || { echo "::error::not mounted" >&2; exit 1; }
           ln -sT "$DK_BIN" bin
@@ -111,7 +112,7 @@ jobs:
           python3 /cache-scripts/check_go.py "$DK_OPENWRT" /usr/lib/go
           # Log actual source/feed revisions after customization; fail on broken Git access.
           revision=$(git rev-parse --verify HEAD)
-          printf "Source %s/%s: %s\n" "$REPO_URL" "$SOURCE_TAG" "$revision"
+          printf "Source %s/%s: %s\n" "$REPO_URL" "$REPO_REF" "$revision"
           for feed in feeds/*; do
             [ -e "$feed/.git" ] || continue
             feed_root=$(git -C "$feed" rev-parse --show-toplevel)
@@ -234,24 +235,21 @@ jobs:
         IFS='|' read -r WRT_DATE BUILD_TIME <<< "$RELEASE_TIME"
         PROFILES=openwrt_bin/targets/qualcommax/ipq807x/profiles.json
         VERSION_CODE=$(jq -er .version_code "$PROFILES")
-        [[ "$VERSION_CODE" =~ ^r([1-9][0-9]*)-[0-9a-f]+$ ]]
+        [[ "$VERSION_CODE" =~ ^r([1-9][0-9]*)-([0-9a-f]+)$ ]]
         WRT_REV=${BASH_REMATCH[1]}
-        SOURCE_TAG="$(cat build-record/source-tag.txt)"
-        [[ "$SOURCE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-        SOURCE_VERSION=${SOURCE_TAG#v}
-        [[ "$(jq -er .version_number "$PROFILES")" = "$SOURCE_VERSION" ]]
+        REVISION_SUFFIX=${BASH_REMATCH[2]}
+        [[ "$(jq -er .version_number "$PROFILES")" = SNAPSHOT ]]
         [[ "$VERSION_CODE" = "$(cat build-record/source-revision.txt)" ]]
         SOURCE_REF="$(cat build-record/source-ref.txt)"
-        [[ "$SOURCE_REF" = "refs/tags/$SOURCE_TAG" ]]
+        [[ "$SOURCE_REF" = refs/heads/master ]]
         SOURCE_SHA="$(cat build-record/source-sha.txt)"
         [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
-        # The native stable revision can predate the packaging tag commit.
+        [[ "$SOURCE_SHA" = "$REVISION_SUFFIX"* ]] || { echo '::error::Snapshot revision does not match source SHA'; exit 1; }
         CHECKOUT_SHA=$(docker_exec DK git -C "$DK_OPENWRT" rev-parse --verify HEAD)
-        [[ "$SOURCE_SHA" = "$CHECKOUT_SHA" ]] || { echo '::error::Stable source SHA does not match checkout'; exit 1; }
-        OFFICIAL_VERSION=$(jq -er .version build-record/official-release.json)
-        [[ "$OFFICIAL_VERSION" = "$SOURCE_VERSION" ]]
+        [[ "$SOURCE_SHA" = "$CHECKOUT_SHA" ]] || { echo '::error::Snapshot source SHA does not match checkout'; exit 1; }
         python3 scripts/release_images.py stage openwrt_bin/targets firmware
-        python3 scripts/official_initramfs.py firmware/mx4300-homewrk --record build-record/official-initramfs.json --resolved build-record/official-release.json
+        python3 scripts/official_initramfs.py firmware/mx4300-homewrk --record build-record/official-initramfs.json
+        OFFICIAL_VERSION=$(jq -er .version build-record/official-initramfs.json)
         for GROUP in mx4200 mx4300-homewrk; do
           case "$GROUP" in
             mx4200)
@@ -262,17 +260,17 @@ jobs:
             mx4300-homewrk)
               DEVICE=MX4300
               MODELS='Linksys MX4300 / HomeWRK'
-              INSTALL="MX4300 在原厂后台刷 \`factory.bin\`；HomeWRK 拆机接 TTL，从 U 盘启动官方 ImmortalWrt ${OFFICIAL_VERSION} 的 \`initramfs-uImage.itb\`。两者再用 LuCI 刷 \`sysupgrade.bin\`。"
+              INSTALL="MX4300 在原厂后台刷 \`factory.bin\`；HomeWRK 拆机接 TTL，从 U 盘启动官方 ImmortalWrt ${OFFICIAL_VERSION} 稳定版的 \`initramfs-uImage.itb\`。两者再用 LuCI 刷 \`sysupgrade.bin\`。"
               ;;
           esac
-          VERSION="${DEVICE}-ImmortalWrt-${SOURCE_VERSION}-r${WRT_REV}-${WRT_DATE/-/_}"
+          VERSION="${DEVICE}-ImmortalWrt-r${WRT_REV}-${WRT_DATE/-/_}"
           printf '%s\n' "$VERSION" > "firmware/$GROUP/version.txt"
           printf '%s\n' "$VERSION" > "firmware/$GROUP/title.txt"
           RELEASE_NOTES="firmware/$GROUP/release-notes.md"
           cat > "$RELEASE_NOTES" <<EOF
         ## $MODELS ImmortalWrt
 
-        - 源码：[ImmortalWrt $SOURCE_VERSION 正式稳定版](https://github.com/immortalwrt/immortalwrt/tree/$SOURCE_SHA)
+        - 源码：[ImmortalWrt Snapshot](https://github.com/immortalwrt/immortalwrt/tree/$SOURCE_SHA)
         - 构建时间：$BUILD_TIME
         - 首次安装：$INSTALL
         - 日常升级：在 LuCI 刷入对应机型和硬件版本的 \`sysupgrade.bin\`。
@@ -429,9 +427,8 @@ jobs:
         recorded = {row['name']: row for row in entries}
         metadata_dir = Path('build-record/targets') / profile['target']
         metadata = json.loads((metadata_dir / 'profiles.json').read_text())
-        version = metadata['version_number']
-        if version != official['version']:
-            raise ValueError('Native and official HomeWRK versions differ')
+        if metadata['version_number'] != 'SNAPSHOT':
+            raise ValueError('Expected Snapshot profiles metadata')
         native_rows = [row for device in metadata['profiles'].values()
                        for row in device['images'] if row.get('name') in native]
         if len(native_rows) != len(native) or {row['name'] for row in native_rows} != native:
@@ -466,7 +463,7 @@ jobs:
                         raise ValueError('Staged image differs from build record: ' + image.name)
                 assets[image.name] = dict(size=size, digest=digest)
             tag = (directory / 'version.txt').read_text().strip()
-            prefix = f'{device}-ImmortalWrt-{version}-{revision}-'
+            prefix = f'{device}-ImmortalWrt-{revision}-'
             if (not tag.startswith(prefix)
                     or not re.fullmatch(r'\d{2}\.\d{2}\.\d{2}_\d{2}\.\d{2}\.\d{2}', tag.removeprefix(prefix))
                     or (directory / 'title.txt').read_text().strip() != tag

@@ -1,6 +1,6 @@
 # MX4200 / MX4300 / HomeWRK ImmortalWrt
 
-基于 [ImmortalWrt 最新官方 Stable Release](https://downloads.immortalwrt.org/releases/) 版本，支持 Linksys MX4200v1、MX4200v2、MX4300 和 HomeWRK。
+正式固件跟随 [ImmortalWrt 最新官方 Snapshot 源码](https://github.com/immortalwrt/immortalwrt/tree/master)，支持 Linksys MX4200v1、MX4200v2、MX4300 和 HomeWRK。
 
 ## 固件下载
 
@@ -14,7 +14,7 @@
 | `factory.bin` | MX4200v1/v2、MX4300 从原厂后台首次刷入 |
 | `factory.ubi` | HomeWRK 命令行写入，按下方教程安装无需下载 |
 | `sysupgrade.bin` | LuCI 安装正式固件或日常升级 |
-| `initramfs-uImage.itb` | HomeWRK 的同版本官方原版临时系统，从 U 盘启动，不写入闪存 |
+| `initramfs-uImage.itb` | HomeWRK 的官方稳定版原版临时系统，从 U 盘启动，不写入闪存 |
 
 **首次安装：[Linksys 刷机教程](linksys-first-flash.md)**
 
@@ -57,5 +57,7 @@ Aurora 主题和配置插件使用 [Aurora 项目签名的 APK](https://github.c
 默认 Wi-Fi 加密为 WPA2-PSK（CCMP）。表中三频预设（区域 `US`）只在首启识别到完整布局时应用；否则请在 LuCI 手动调整。晚识别的无线设备新建接入点时，仍使用对应机型的默认名称。保留配置升级不覆盖已保存的设置。
 
 ## 构建与发布
+
+正式固件包含四项 [ath11k 回移补丁](scripts/ath11k-patches/README.md)和一项 [ttyd 兼容补丁](https://github.com/tsl0922/ttyd/pull/1589)。HomeWRK 临时系统取自最新官方稳定版，原样发布，不加补丁。
 
 每天香港时间 06:00 自动构建四个机型，也可在 [Actions](https://github.com/yahuisme/mx4200-immortalwrt/actions/workflows/MX4200.yml) 手动运行。每组仅保留最新正式发布。

@@ -1,4 +1,4 @@
-"""Official stable-source defaults and intentional customization requirements."""
+"""Official Snapshot-source defaults and intentional customization requirements."""
 import os
 import subprocess
 import tempfile
@@ -13,8 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class OfficialMigrationTests(unittest.TestCase):
     def assert_native_dataplane(self, config):
-        # Keep the official stable dataplane, not a local NSS-offload transplant.
-        self.assertIn('CONFIG_PACKAGE_kmod-qca-nss-dp=y', config)
+        # Snapshot uses in-kernel EDMA; do not explicitly select the retired NSS driver.
+        self.assertNotRegex('\n'.join(config), r'(?m)^CONFIG_PACKAGE_kmod-qca-nss-.*=[ym]$')
 
     def test_signed_apk_package_selection_is_theme_only(self):
         self.assertEqual(set(REPOSITORIES), {'eamonxg'})
@@ -26,17 +26,15 @@ class OfficialMigrationTests(unittest.TestCase):
         workflow = yaml.safe_load((ROOT / '.github/workflows/MX4200.yml').read_text())
         settings = (ROOT / 'user/default/settings.ini').read_text()
         self.assertIn('REPO_URL="https://github.com/immortalwrt/immortalwrt.git"', settings)
-        self.assertIn('REPO_REF="latest-release"', settings)
+        self.assertIn('REPO_REF="master"', settings)
         self.assertNotIn('REPO_BRANCH=', settings)
-        intro = (ROOT / 'README.md').read_text().splitlines()[2]
-        self.assertIn('Stable Release', intro)
-        self.assertIn('](https://downloads.immortalwrt.org/releases/)', intro)
+        self.assertIn('官方 Snapshot 源码', (ROOT / 'README.md').read_text())
         text = (ROOT / '.github/workflows/MX4200.yml').read_text()
-        self.assertIn('official_release.py', text)
-        self.assertIn('git checkout -f --detach FETCH_HEAD', text)
+        self.assertNotIn('official_release.py', text)
+        self.assertIn('git branch --set-upstream-to=origin/master master', text)
         self.assertIn('git clean -ffdx', text)
         self.assertIn('SOURCE_SHA=$(git rev-parse --verify HEAD)', text)
-        self.assertIn('VERSION="${DEVICE}-ImmortalWrt-${SOURCE_VERSION}-r${WRT_REV}-${WRT_DATE/-/_}"', text)
+        self.assertIn('VERSION="${DEVICE}-ImmortalWrt-r${WRT_REV}-${WRT_DATE/-/_}"', text)
         self.assertIn('DEVICE=MX4200', text)
         self.assertIn('DEVICE=MX4300', text)
         self.assertIn('printf \'%s\\n\' "$VERSION" > "firmware/$GROUP/title.txt"', text)
@@ -45,7 +43,7 @@ class OfficialMigrationTests(unittest.TestCase):
         self.assertIn('workflow_dispatch', triggers)
         self.assertNotIn('集成 NSS', (ROOT / '.github/workflows/MX4200.yml').read_text())
 
-    def test_stable_titles_and_notes_use_the_exact_build_revision(self):
+    def test_snapshot_titles_and_notes_use_the_exact_build_revision(self):
         workflow = yaml.safe_load((ROOT / '.github/workflows/MX4200.yml').read_text())
         block = next(item['run'] for item in workflow['jobs']['build']['steps']
                      if item.get('id') == 'stage')
@@ -54,18 +52,18 @@ class OfficialMigrationTests(unittest.TestCase):
             root = Path(directory)
             for group in ('mx4200', 'mx4300-homewrk'):
                 (root / 'firmware' / group).mkdir(parents=True)
-            env = dict(os.environ, SOURCE_SHA='c'*40, SOURCE_VERSION='26.01.0', OFFICIAL_VERSION='26.01.0',
+            env = dict(os.environ, SOURCE_SHA='c'*40,
                        WRT_REV='19780', WRT_DATE='26.11.10-12.34.56',
                        BUILD_TIME='fixture time')
             result = subprocess.run(['bash', '-e', '-c', loop], cwd=root, env=env,
                                     text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             for group, device in (('mx4200', 'MX4200'), ('mx4300-homewrk', 'MX4300')):
-                expected = f'{device}-ImmortalWrt-26.01.0-r19780-26.11.10_12.34.56\n'
+                expected = f'{device}-ImmortalWrt-r19780-26.11.10_12.34.56\n'
                 self.assertEqual((root / 'firmware' / group / 'version.txt').read_text(), expected)
                 self.assertEqual((root / 'firmware' / group / 'title.txt').read_text(), expected)
                 notes = (root / 'firmware' / group / 'release-notes.md').read_text()
-                self.assertIn('[ImmortalWrt 26.01.0 正式稳定版]', notes)
+                self.assertIn('[ImmortalWrt Snapshot]', notes)
                 self.assertIn('/tree/' + 'c'*40 + ')', notes)
                 self.assertNotIn('master', notes)
 

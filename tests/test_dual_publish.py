@@ -12,8 +12,8 @@ from test_cache_workflow import ROOT, step
 
 GROUPS = {'mx4200': 'MX4200', 'mx4300-homewrk': 'MX4300'}
 RELEASE_IDS = {'mx4200': 100001, 'mx4300-homewrk': 100002}
-TAG_SUFFIX = '-ImmortalWrt-25.12.2-r123-26.11.24_00.00.00'
-OLD_MX4200 = 'MX4200-ImmortalWrt-r100-26.11.22_00.00.00'
+TAG_SUFFIX = '-ImmortalWrt-r123-26.11.24_00.00.00'
+OLD_MX4200 = 'MX4200-ImmortalWrt-25.12.2-r100-26.11.22_00.00.00'
 OLD_MX4300 = 'MX4300-ImmortalWrt-r100-26.11.22_00.00.00'
 OLD_HOMEWRK = 'MX4300-HomeWRK-ImmortalWrt-25.12.2-r99-26.11.21_00.00.00'
 OLD_UNDERSCORE = 'MX4200_ImmortalWrt_v25.12.1_26.11.21-00.00.00_r99'
@@ -28,7 +28,7 @@ from pathlib import Path
 from urllib.parse import unquote
 root = Path(os.environ['STUB_ROOT']); a = sys.argv[1:]; mode = os.environ.get('CASE', 'fresh')
 endpoint = 'repos/fixture/repo/releases/'
-old_tag = 'MX4200-ImmortalWrt-r100-26.11.22_00.00.00'
+old_tag = os.environ['FIXTURE_OLD_MX4200']
 assert os.environ['GH_TOKEN'] == 'fixture-release-token'
 with (root/'calls').open('a') as stream: stream.write(json.dumps(a)+'\n')
 if a[0] == 'api' and a[1].endswith('/git/ref/heads/main'):
@@ -241,7 +241,7 @@ def staged_fixture(base):
     (record/'build.json').write_text(json.dumps(dict(images=images)))
     metadata = record/'targets/qualcommax/ipq807x/profiles.json'
     metadata.parent.mkdir(parents=True)
-    metadata.write_text(json.dumps(dict(target='qualcommax/ipq807x', version_number='25.12.2', version_code='r123-abcdef', profiles={
+    metadata.write_text(json.dumps(dict(target='qualcommax/ipq807x', version_number='SNAPSHOT', version_code='r123-abcdef', profiles={
         board: dict(images=[dict(name=row['name'], size=row['size'],
                                  sha256=row['digest'].removeprefix('sha256:'),
                                  filesystem='squashfs')
@@ -259,7 +259,7 @@ def replay(base, pages, mode='fresh'):
     result = subprocess.run(['bash','-e','-c',step('Publish firmware and prune releases')['run']],
         cwd=base, env=dict(os.environ, PATH=str(base)+':'+os.environ['PATH'], STUB_ROOT=str(base),
                           CASE=mode, GITHUB_SHA='a'*40, GITHUB_REPOSITORY='fixture/repo', GH_TOKEN='fixture-release-token',
-                          FIXTURE_RELEASE_IDS=json.dumps(RELEASE_IDS)),
+                          FIXTURE_RELEASE_IDS=json.dumps(RELEASE_IDS), FIXTURE_OLD_MX4200=OLD_MX4200),
         text=True, capture_output=True)
     calls = [json.loads(line) for line in (base/'calls').read_text().splitlines()]
     return result, calls
