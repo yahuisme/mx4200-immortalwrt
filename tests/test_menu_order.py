@@ -4,7 +4,7 @@ The digest-locked fixture contains complete package-source menu files at exact
 Git revisions, not firmware overlays. See installed_rootfs for opt-in single
 or four-device extracted root checks, including all actual menu siblings.
 Installed checks also require MX_MENU_RECORD=<matching build-record/build.json>;
-the recorded LuCI and custom source SHAs select a reviewed stable baseline,
+the recorded LuCI and custom source SHAs select a reviewed source baseline,
 cross-checked against installed luci-base. No expected bytes come from installed menus.
 """
 import copy
@@ -31,9 +31,11 @@ REVIEWED_STABLE_CUSTOMS = frozenset(('2986de09c7e040aed6e3e626e341b197756f8bc4',
                                     'd489a48fa7ed64d4df4adea4c3d814166838caa2',
                                     '0910425e50a9caaf60073b80acd8bde404a118e7'))
 REVIEWED_SNAPSHOT_CUSTOMS = frozenset((SAME_SNAPSHOT_MENUS[1],
+                                      '0910425e50a9caaf60073b80acd8bde404a118e7',
                                       '20f87966042a8bd3706c9f9eb1c3061797b3f86c',
                                       '1d43ae8db0e7c96321bb5d5f6461f816f73c6884',
-                                      'ca873695338185df91d3b1a85dc520410ce1031f'))
+                                      'ca873695338185df91d3b1a85dc520410ce1031f',
+                                      'bb10845087ebd27928494a11fb161a8e786e9c51'))
 BASELINES = {
     STABLE_LUCI: ('services-menu-contract.json',
                   '1265f37428e8d8c100d57322f5b8199d67f7e2f1855f6275183d11e19f462e40'),
@@ -82,17 +84,13 @@ def installed_source(root, record=None):
     assert luci[0].get('url') in ('https://github.com/immortalwrt/luci',
                                   'https://github.com/immortalwrt/luci.git'), 'Nonofficial LuCI source'
     revision = luci[0].get('sha')
-    baseline = revision
-    if revision in (STABLE_LUCI, SAME_SNAPSHOT_MENUS[0]):
-        reviewed = REVIEWED_STABLE_CUSTOMS if revision == STABLE_LUCI else REVIEWED_SNAPSHOT_CUSTOMS
-        custom = [row for row in record.get('custom_sources', [])
-                  if row.get('name') == 'custom/yahuisme/packages']
-        assert (len(custom) == 1 and custom[0].get('url') == 'https://github.com/yahuisme/packages.git'
-                and custom[0].get('sha') in reviewed), (
-            'Unreviewed HomeProxy menu source')
-    if revision == SAME_SNAPSHOT_MENUS[0]:
-        baseline = SNAPSHOT_LUCI
+    baseline = SNAPSHOT_LUCI if revision == SAME_SNAPSHOT_MENUS[0] else revision
     source = source_menus(baseline)
+    reviewed = REVIEWED_STABLE_CUSTOMS if baseline == STABLE_LUCI else REVIEWED_SNAPSHOT_CUSTOMS
+    custom = [row for row in record.get('custom_sources', [])
+              if row.get('name') == 'custom/yahuisme/packages']
+    assert (len(custom) == 1 and custom[0].get('url') == 'https://github.com/yahuisme/packages.git'
+            and custom[0].get('sha') in reviewed), 'Unreviewed HomeProxy menu source'
     # Package identity is only a cross-check, never a source of expected menu bytes.
     packages = (root / 'lib/apk/db/installed').read_text().split('\n\n')
     versions = [line[2:] for block in packages if 'P:luci-base' in block.splitlines()
@@ -220,16 +218,17 @@ class MenuOrderTests(unittest.TestCase):
             record = {'feeds': [{'name': 'feed/luci',
                                  'url': 'https://github.com/immortalwrt/luci.git',
                                  'sha': revision}]}
-            if revision == STABLE_LUCI:
-                record['custom_sources'] = [{'name': 'custom/yahuisme/packages',
-                                             'url': 'https://github.com/yahuisme/packages.git',
-                                             'sha': '2986de09c7e040aed6e3e626e341b197756f8bc4'}]
+            record['custom_sources'] = [{'name': 'custom/yahuisme/packages',
+                                         'url': 'https://github.com/yahuisme/packages.git',
+                                         'sha': '0910425e50a9caaf60073b80acd8bde404a118e7'}]
             with tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 database = root / 'lib/apk/db/installed'
                 database.parent.mkdir(parents=True)
                 database.write_text('P:luci-base\nV:26.309.25350~' + revision[:7] + '\n\n')
                 self.assertEqual(installed_source(root, record), source_menus(revision))
+                with self.assertRaisesRegex(AssertionError, 'Unreviewed HomeProxy menu source'):
+                    installed_source(root, dict(record, custom_sources=[]))
                 record_path = root / 'build.json'
                 record_path.write_text(json.dumps(record))
                 with patch.dict(os.environ, {'MX_MENU_RECORD': str(record_path)}):
@@ -308,6 +307,9 @@ class MenuOrderTests(unittest.TestCase):
             archived = dict(record, custom_sources=[dict(record['custom_sources'][0],
                             sha='ca873695338185df91d3b1a85dc520410ce1031f')])
             self.assertEqual(installed_source(root, archived), source_menus(SNAPSHOT_LUCI))
+            unchanged = dict(record, custom_sources=[dict(record['custom_sources'][0],
+                             sha='bb10845087ebd27928494a11fb161a8e786e9c51')])
+            self.assertEqual(installed_source(root, unchanged), source_menus(SNAPSHOT_LUCI))
             for sources in ([], record['custom_sources'] * 2,
                             [record['custom_sources'][0], dict(record['custom_sources'][0],
                                                               url='https://example.org/packages.git')],

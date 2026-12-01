@@ -29,19 +29,29 @@ from urllib.parse import unquote
 root = Path(os.environ['STUB_ROOT']); a = sys.argv[1:]; mode = os.environ.get('CASE', 'fresh')
 endpoint = 'repos/fixture/repo/releases/'
 old_tag = os.environ['FIXTURE_OLD_MX4200']
+release_ids = json.loads(os.environ['FIXTURE_RELEASE_IDS'])
+tags = json.loads(os.environ['FIXTURE_TAGS'])
+def draft_url(group):
+    return f'https://github.com/fixture/repo/releases/tag/untagged-{release_ids[group]}'
+
+def ref_response(status, data):
+    if a[2:]:
+        print(f'HTTP/2.0 {status}\nContent-Type: application/json\r\n\r\n', end='')
+    print(json.dumps(data))
+
 assert os.environ['GH_TOKEN'] == 'fixture-release-token'
 with (root/'calls').open('a') as stream: stream.write(json.dumps(a)+'\n')
 if a[0] == 'api' and a[1].endswith('/git/ref/heads/main'):
     count = int((root/'checked').read_text())+1 if (root/'checked').exists() else 1
     (root/'checked').write_text(str(count))
-    if mode == 'error' or (count >= 4 and mode == 'recheck-error') or (count == 6 and mode == 'tag-main-error'):
+    if mode == 'error' or (count >= 6 and mode == 'recheck-error') or (count == 8 and mode == 'tag-main-error'):
         sys.exit(17)
     if mode == 'empty': sys.exit(0)
     if mode == 'malformed': print('null'); sys.exit(0)
-    stale = (mode == 'stale' or (count >= 4 and mode == 'advance')
+    stale = (mode == 'stale' or (count >= 6 and mode == 'advance')
              or (count >= 3 and mode == 'between-groups')
-             or (count >= 7 and mode == 'between-deletions')
-             or (count >= 6 and mode == 'before-tag-delete'))
+             or (count >= 9 and mode == 'between-deletions')
+             or (count >= 8 and mode == 'before-tag-delete'))
     print('b'*40 if stale else os.environ['GITHUB_SHA']); sys.exit(0)
 if a[:2] == ['release', 'create']:
     second = a[2].startswith('MX4300-ImmortalWrt-')
@@ -50,7 +60,7 @@ if a[:2] == ['release', 'create']:
     assets = []
     for i, filename in enumerate(a[3:a.index('--target')], 1):
         p = Path(filename)
-        if mode == 'changed-at-upload' and i == 1:
+        if mode == ('second-changed-at-upload' if second else 'changed-at-upload') and i == 1:
             p.write_bytes(b'x' * p.stat().st_size)
         payload = p.read_bytes()
         assets.append(dict(id=(100 if second else 0) + i, name=p.name, size=len(payload),
@@ -58,10 +68,21 @@ if a[:2] == ['release', 'create']:
         (root/f'asset-{assets[-1]["id"]}').write_bytes(payload)
         if mode == 'local-unavailable-after-upload': p.unlink()
     (root/(a[2] + '.json')).write_text(json.dumps(assets))
+    group = 'mx4300-homewrk' if second else 'mx4200'
+    assert '--draft' in a and '--verify-tag' in a
+    assert (root/f'ref-{a[2]}').exists() or mode not in ('absent-tags', 'ref-create-race')
+    print(draft_url(group))
     sys.exit(19 if mode == 'create-error' or (second and mode == 'second-create-error') else 0)
-if a[0] == 'api' and '/releases/tags/' in a[1]:
-    tag = unquote(a[1].split('/releases/tags/')[1])
-    group = 'mx4300-homewrk' if tag.startswith('MX4300-ImmortalWrt-') else 'mx4200'
+new_ids = {str(id): group for group, id in release_ids.items()}
+if a[0] == 'api' and ('/releases/tags/' in a[1] or (a[1].startswith(endpoint) and a[1][len(endpoint):] in new_ids)):
+    draft_read = '/releases/tags/' not in a[1]
+    if draft_read:
+        group = new_ids[a[1][len(endpoint):]]
+        tag = tags[group]
+    else:
+        tag = unquote(a[1].split('/releases/tags/')[1])
+        group = 'mx4300-homewrk' if tag.startswith('MX4300-ImmortalWrt-') else 'mx4200'
+        assert (root/f'public-{group}').exists()
     if mode == 'verify-error' or (group == 'mx4300-homewrk' and mode == 'second-verify-error'): sys.exit(23)
     assets = json.loads((root/(tag + '.json')).read_text())
     if mode == 'readback': sys.exit(8)
@@ -75,36 +96,90 @@ if a[0] == 'api' and '/releases/tags/' in a[1]:
     if mode == 'digest': assets[0]['digest'] = 'sha256:wrong'
     if mode in ('no-digest', 'download-corrupt', 'download-failed'):
         for asset in assets: asset.pop('digest')
-    release_id = json.loads(os.environ['FIXTURE_RELEASE_IDS'])[group]
+    release_id = release_ids[group]
+    if not draft_read and mode == 'public-replacement': release_id += 1000
     print(json.dumps(dict(id=release_id, tag_name='wrong' if mode == 'tag' else tag,
                           name='wrong' if mode in ('title','title-error') else tag,
-                          target_commitish=os.environ['GITHUB_SHA'], draft=mode == 'draft',
+                          html_url=draft_url(group),
+                          target_commitish=os.environ['GITHUB_SHA'], draft=draft_read and mode != 'draft',
                           prerelease=mode == 'prerelease', assets=assets))); sys.exit(0)
+if a[:3] == ['api', '--method', 'PATCH']:
+    group = new_ids[a[3][len(endpoint):]]
+    assert a[3].startswith(endpoint) and a[4:] == [
+        '-F', 'draft=false', '-f', 'make_latest=' + str(group == 'mx4200').lower(), '--silent']
+    assert (root/f'draft-{group}').exists() and not (root/f'public-{group}').exists()
+    (root/f'public-{group}').touch()
+    sys.exit(0)
+if a[:4] == ['api', '--method', 'POST', 'repos/fixture/repo/git/refs']:
+    assert a[4] == '-f' and a[5].startswith('ref=refs/tags/')
+    assert a[6:] == ['-f', 'sha=' + os.environ['GITHUB_SHA'], '--silent']
+    tag = a[5].removeprefix('ref=refs/tags/')
+    assert tag in tags.values() and mode in ('absent-tags', 'ref-create-race')
+    ref = root/f'ref-{tag}'
+    assert not ref.exists()
+    race = mode == 'ref-create-race' and tag == tags['mx4300-homewrk']
+    ref.write_text('b' * 40 if race else os.environ['GITHUB_SHA'])
+    if race: print('gh: Reference already exists (HTTP 422)', file=sys.stderr)
+    sys.exit(int(race))
 if a[0] == 'api' and '/git/ref/tags/' in a[1]:
     if a[2:] == ['--jq', '.object.sha']:
         tag = a[1].split('/git/ref/tags/')[1]
         if tag == old_tag and mode == 'old-bad-ref': print('0'*39); sys.exit(0)
         print(hashlib.sha1(tag.encode()).hexdigest())
-        sys.exit(31 if tag == old_tag and mode == 'old-ref-error' else 0)
-    assert len(a) == 2
+        sys.exit(31 if tag == old_tag and mode in ('old-ref-error', 'post-list-peer-replaced-no-ref') else 0)
+    tag = a[1].split('/git/ref/tags/')[1]
+    assert a[2:] in ([], ['--include'])
     if mode in ('tag-ref','tag-ref-error'): sys.exit(29)
-    print(json.dumps(dict(object=dict(type='tag' if mode == 'annotated' else 'commit',
-         sha='c'*40 if mode == 'annotated' else 'b'*40 if mode in ('tag-error','tag-sha') else os.environ['GITHUB_SHA'])))); sys.exit(0)
+    if a[2:] and mode in ('ref-policy-error', 'ref-malformed', 'absent-tags', 'ref-create-race'):
+        status = {'ref-policy-error': '403 Forbidden', 'ref-malformed': '200 OK'}.get(mode, '404 Not Found')
+        ref_response(status, None if mode == 'ref-malformed' else {'message': 'Not Found'})
+        sys.exit(int(mode != 'ref-malformed'))
+    annotated = mode in ('annotated', 'wrong-annotated-peer')
+    mismatch = mode in ('tag-error', 'tag-sha') or (mode == 'wrong-lightweight-peer' and tag.startswith('MX4300'))
+    if mode == 'peer-rebound-during-upload' and tag == tags['mx4300-homewrk'] and (root/(tag + '.json')).exists():
+        mismatch = True
+    if annotated:
+        sha = ('c' if mode == 'annotated' or tag.startswith('MX4300') else 'd') * 40
+    elif mismatch:
+        sha = 'b' * 40
+    else:
+        ref = root/f'ref-{tag}'
+        sha = ref.read_text() if ref.exists() else os.environ['GITHUB_SHA']
+    ref_response('200 OK', dict(ref='refs/tags/' + tag, object=dict(type='tag' if annotated else 'commit', sha=sha)))
+    sys.exit(0)
 if a[0] == 'api' and '/git/tags/' in a[1]:
-    print(json.dumps(dict(object=dict(type='commit',sha=os.environ['GITHUB_SHA'])))); sys.exit(0)
+    sha = 'b'*40 if mode == 'wrong-annotated-peer' and a[1].endswith('/' + 'c'*40) else os.environ['GITHUB_SHA']
+    print(json.dumps(dict(object=dict(type='commit', sha=sha)))); sys.exit(0)
 if a[0] == 'api' and '/releases/assets/' in a[1]:
     assert a[2:] == ['-H','Accept: application/octet-stream']
     asset_id = int(a[1].rsplit('/', 1)[-1])
     sys.stdout.buffer.write(b'wrong content' if mode == 'download-corrupt' else (root/f'asset-{asset_id}').read_bytes())
     sys.exit(8 if mode == 'download-failed' else 0)
 if a == ['api','--paginate','--slurp','repos/fixture/repo/releases?per_page=100']:
+    if not all((root/f'public-{group}').exists() for group in tags):
+        pages = [[]]
+        for group, tag in tags.items():
+            assert (root/(tag + '.json')).exists()
+            (root/f'draft-{group}').touch()
+            pages[0].append(dict(id=release_ids[group], tag_name=tag, html_url=draft_url(group), draft=True))
+        if mode == 'draft-url-replaced': pages[0][-1]['html_url'] += '-replacement'
+        if mode == 'draft-string-id': pages[0][-1]['id'] = str(pages[0][-1]['id'])
+        if mode == 'draft-ambiguous': pages[0].append(dict(pages[0][-1], id=99))
+        print(json.dumps(pages)); sys.exit(0)
+    if mode.startswith('pre-delete-') and (root/'old-id-read').exists():
+        pages = json.loads((root/'rows').read_text())
+        if mode == 'pre-delete-peer-replaced':
+            next(row for page in pages for row in page if row['id'] == 100002)['id'] = 100003
+        if mode == 'pre-delete-candidate-republished':
+            next((row for page in pages for row in page if row['id'] == 2), {})['published_at'] = '2026-11-24T00:01:00Z'
+        print(json.dumps(pages)); sys.exit(0)
     if (root/'last-deleted').exists() and (root/'last-deleted').read_text() == '2':
         if mode == 'post-list-error': print((root/'rows').read_text()); sys.exit(17)
         if mode == 'post-list-malformed': print('{'); sys.exit(0)
         pages = json.loads((root/'rows').read_text())
         if mode == 'post-list-invalid-page': pages.append([])
         if mode == 'post-list-invalid-row': pages[-1][-1] = dict(tag_name='Other')
-        if mode == 'post-list-peer-replaced':
+        if mode in ('post-list-peer-replaced', 'post-list-peer-replaced-no-ref'):
             next(row for page in pages for row in page if row['id'] == 100002)['id'] = 100003
         print(json.dumps(pages)); sys.exit(0)
     print((root/'rows').read_text()); sys.exit(1 if mode == 'list' else 0)
@@ -113,6 +188,7 @@ if a[0] == 'api' and a[1].startswith(endpoint) and a[1][len(endpoint):].isdigit(
     release_id = int(a[1][len(endpoint):])
     row = next(row for page in json.loads((root/'rows').read_text()) for row in page if row['id'] == release_id)
     if row['tag_name'] == old_tag:
+        (root/'old-id-read').touch()
         if mode == 'old-replaced': print('HTTP 404', file=sys.stderr); sys.exit(1)
         if mode == 'old-unavailable': print('HTTP 503', file=sys.stderr); sys.exit(1)
         if mode == 'old-malformed': print('{'); sys.exit(0)
@@ -181,6 +257,11 @@ def is_delete(call):
     # Include unsafe release-by-tag and Git-ref deletion in negative assertions.
     return (call[:2] == ['release', 'delete'] or call[:3] == ['api', '--method', 'DELETE']
             or call[:2] == ['git', 'push'])
+
+
+def publishes(call):
+    return call[:3] == ['api', '--method', 'PATCH'] or (
+        call[:2] == ['release', 'create'] and '--draft' not in call)
 
 
 def row(tag, id, **kwargs):
@@ -259,22 +340,94 @@ def replay(base, pages, mode='fresh'):
     result = subprocess.run(['bash','-e','-c',step('Publish firmware and prune releases')['run']],
         cwd=base, env=dict(os.environ, PATH=str(base)+':'+os.environ['PATH'], STUB_ROOT=str(base),
                           CASE=mode, GITHUB_SHA='a'*40, GITHUB_REPOSITORY='fixture/repo', GH_TOKEN='fixture-release-token',
-                          FIXTURE_RELEASE_IDS=json.dumps(RELEASE_IDS), FIXTURE_OLD_MX4200=OLD_MX4200),
+                          FIXTURE_RELEASE_IDS=json.dumps(RELEASE_IDS), FIXTURE_OLD_MX4200=OLD_MX4200,
+                          FIXTURE_TAGS=json.dumps({g: d + TAG_SUFFIX for g, d in GROUPS.items()})),
         text=True, capture_output=True)
     calls = [json.loads(line) for line in (base/'calls').read_text().splitlines()]
     return result, calls
 
 
 class DualPublicationTests(unittest.TestCase):
+    def test_mismatched_peer_tag_blocks_both_release_creates(self):
+        for mode in ('wrong-lightweight-peer', 'wrong-annotated-peer'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                result, calls = replay(base, staged_fixture(base), mode)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Release tag commit does not match GITHUB_SHA', result.stderr)
+                self.assertTrue(any(a[0] == 'api' and a[1] == REF_ENDPOINT + 'MX4300' + TAG_SUFFIX
+                                    for a in calls), calls)
+                self.assertFalse(any(a[:2] == ['release', 'create'] or is_delete(a) for a in calls), calls)
+
+    def test_absent_refs_are_created_before_drafts_and_conflict_never_moves_ref(self):
+        for mode in ('absent-tags', 'ref-create-race', 'ref-policy-error', 'ref-malformed'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                result, calls = replay(base, staged_fixture(base), mode)
+                posts = [a for a in calls if a[:3] == ['api', '--method', 'POST']]
+                creates = [a for a in calls if a[:2] == ['release', 'create']]
+                self.assertEqual(result.returncode == 0, mode == 'absent-tags', result.stderr)
+                if mode in ('absent-tags', 'ref-create-race'):
+                    self.assertEqual(len(posts), 2)
+                    self.assertEqual((base / f'ref-MX4300{TAG_SUFFIX}').read_text(),
+                                     ('b' if mode == 'ref-create-race' else 'a') * 40)
+                else:
+                    self.assertFalse(posts)
+                    self.assertIn('exact release tag ref', result.stderr)
+                if mode == 'absent-tags':
+                    self.assertLess(calls.index(posts[-1]), calls.index(creates[0]))
+                    self.assertEqual(len(list(filter(publishes, calls))), 2)
+                else:
+                    self.assertFalse(creates or any(publishes(a) or is_delete(a) for a in calls))
+
+    def test_wrong_or_replaced_draft_blocks_publication_of_both_groups(self):
+        for mode, diagnostic in (
+            ('peer-rebound-during-upload', 'Release tag commit does not match GITHUB_SHA'),
+            ('draft-url-replaced', 'Could not identify exactly one uploaded draft'),
+            ('draft-string-id', 'Could not identify exactly one uploaded draft'),
+            ('draft-ambiguous', 'Could not identify exactly one uploaded draft'),
+            ('second-verify-error', 'returned non-zero exit status'),
+        ):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                result, calls = replay(base, staged_fixture(base), mode)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(sum(a[:2] == ['release', 'create'] for a in calls), 2)
+                self.assertFalse(any(publishes(a) or is_delete(a) for a in calls))
+                self.assertIn(diagnostic, result.stderr)
+
+    def test_public_readback_rejects_replacement_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            result, calls = replay(base, staged_fixture(base), 'public-replacement')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Unexpected release identity/state', result.stderr)
+            self.assertEqual(len(list(filter(publishes, calls))), 1)
+            self.assertFalse(any(map(is_delete, calls)))
+
+    def test_refresh_reselects_exact_tuple_before_delete(self):
+        for mode in ('pre-delete-peer-replaced', 'pre-delete-candidate-republished'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                result, calls = replay(base, staged_fixture(base), mode)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(['api', RELEASE_ENDPOINT + '2'], calls)
+                if mode == 'pre-delete-peer-replaced':
+                    self.assertIn('Current publication replaced in inventory', result.stderr)
+                    self.assertFalse(any(map(is_delete, calls)), calls)
+                else:
+                    self.assertIn('no longer eligible', result.stdout)
+                    self.assertEqual([a for a in calls if is_delete(a)], paired_deletes((4, OLD_MX4300)))
+
     def test_readback_uses_preupload_bytes_not_the_current_local_files(self):
-        for mode in ('local-unavailable-after-upload', 'changed-at-upload'):
+        for mode in ('local-unavailable-after-upload', 'changed-at-upload', 'second-changed-at-upload'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp); pages = staged_fixture(base)
                 result, calls = replay(base, pages, mode)
-                if mode == 'changed-at-upload':
+                if mode.endswith('changed-at-upload'):
                     self.assertNotEqual(result.returncode, 0, result.stderr)
                     self.assertIn('Release asset digest mismatch', result.stderr)
-                    self.assertFalse(any(map(is_delete, calls)))
+                    self.assertFalse(any(publishes(a) or is_delete(a) for a in calls))
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual([a for a in calls if is_delete(a)],
@@ -299,7 +452,7 @@ class DualPublicationTests(unittest.TestCase):
                 downloads = [a for a in calls if a[0] == 'api' and '/releases/assets/' in a[1]]
                 if mode == 'no-digest':
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(len(downloads), 9)
+                    self.assertEqual(len(downloads), 18)
                     self.assertEqual([a for a in calls if is_delete(a)],
                                      paired_deletes((2, OLD_MX4200), (4, OLD_MX4300)))
                 else:
@@ -321,7 +474,7 @@ class DualPublicationTests(unittest.TestCase):
                 self.assertEqual([a for a in calls if is_delete(a)],
                                  list(map(release_delete, ids)) + [tag_delete(OLD_MX4300)])
                 self.assertEqual(calls.count(tag_read(OLD_MX4200)), int(2 in ids))
-                self.assertEqual(calls.count(LIST_RELEASES), 2)
+                self.assertEqual(calls.count(LIST_RELEASES), 4 + int(2 in ids))
                 self.assertIn(diagnostic, result.stdout)
 
     def test_changed_or_unreadable_old_release_is_not_deleted(self):
@@ -468,8 +621,19 @@ class DualPublicationTests(unittest.TestCase):
                 self.assertEqual(call[call.index('--target')+1], 'a'*40)
                 self.assertEqual(call[call.index('--title')+1], call[2])
                 self.assertEqual(call[call.index('--notes-file')+1], f'firmware/{group}/release-notes.md')
-                self.assertIn('--latest='+('true' if index == 0 else 'false'), call)
-                self.assertIn('--draft=false', call); self.assertIn('--prerelease=false', call)
+                self.assertIn('--verify-tag', call)
+                self.assertIn('--draft', call); self.assertIn('--prerelease=false', call)
+            public_edits = list(filter(publishes, calls))
+            self.assertEqual(len(public_edits), 2)
+            first_public = calls.index(public_edits[0])
+            for index, (group, device) in enumerate(GROUPS.items()):
+                id = RELEASE_IDS[group]
+                self.assertEqual(public_edits[index][3:8], [RELEASE_ENDPOINT + str(id), '-F', 'draft=false',
+                                                           '-f', 'make_latest=' + str(index == 0).lower()])
+                self.assertLess(calls.index(['api', RELEASE_ENDPOINT + str(id)]), first_public)
+                ref = ['api', REF_ENDPOINT + device + TAG_SUFFIX]
+                self.assertLess(calls.index([*ref, '--include']), calls.index(creates[0]))
+                self.assertIn(ref, calls[first_public-3:first_public])
             first_delete = next(i for i,a in enumerate(calls) if is_delete(a))
             for device in GROUPS.values():
                 tag = device + TAG_SUFFIX
@@ -492,14 +656,14 @@ class DualPublicationTests(unittest.TestCase):
             base=Path(tmp); staged_fixture(base)
             result,calls=replay(base,pages)
             self.assertEqual(result.returncode,0,result.stderr)
-            self.assertEqual(calls.count(LIST_RELEASES), 5)
+            self.assertEqual(calls.count(LIST_RELEASES), 10)
             pairs = list(enumerate((OLD_MX4200, OLD_MX4300, OLD_HOMEWRK, OLD_UNDERSCORE), 1))
             self.assertEqual([a for a in calls if is_delete(a)], paired_deletes(*pairs))
             for release_id, tag in pairs:
                 delete_index = calls.index(release_delete(release_id))
                 self.assertGreater(delete_index, calls.index(LIST_RELEASES))
-                self.assertEqual(calls[delete_index-3:delete_index+4],
-                                 [['api', RELEASE_ENDPOINT + str(release_id)], tag_read(tag), MAIN,
+                self.assertEqual(calls[delete_index-4:delete_index+4],
+                                 [['api', RELEASE_ENDPOINT + str(release_id)], tag_read(tag), LIST_RELEASES, MAIN,
                                   release_delete(release_id), LIST_RELEASES, MAIN, tag_delete(tag)])
 
     def test_missing_current_inventory_protects_both_groups(self):
@@ -534,7 +698,7 @@ class DualPublicationTests(unittest.TestCase):
                 else:
                     self.assertIn('Failed to delete release', result.stdout)
                 self.assertEqual([a for a in calls if is_delete(a)], wanted)
-                self.assertEqual(calls.count(LIST_RELEASES), 1 if mode == 'delete' else 2)
+                self.assertEqual(calls.count(LIST_RELEASES), 4 if mode == 'delete' else 6)
 
     def test_fresh_inventory_protects_reused_tag_or_invalid_snapshot(self):
         for mode, diagnostic in (
@@ -542,17 +706,19 @@ class DualPublicationTests(unittest.TestCase):
                 ('post-list-error', ''), ('post-list-malformed', 'Expecting property name'),
                 ('post-list-invalid-page', 'Inconsistent Release inventory page sizes'),
                 ('post-list-invalid-row', 'Invalid Release inventory entry'),
-                ('post-list-peer-replaced', 'Current publication replaced in inventory')):
+                ('post-list-peer-replaced', 'Current publication replaced in inventory'),
+                ('post-list-peer-replaced-no-ref', 'Current publication replaced in inventory')):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp); pages = staged_fixture(base)
                 # Any replacement injected by the stub lands on the final page.
                 pages = [full_page(pages[0]), [row('Other-final', 3000)]]
                 result, calls = replay(base, pages, mode)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual([a for a in calls if is_delete(a)],
-                                 [release_delete(2), *paired_deletes((4, OLD_MX4300))])
+                others = [] if mode.startswith('post-list-') else paired_deletes((4, OLD_MX4300))
+                self.assertEqual([a for a in calls if is_delete(a)], [release_delete(2), *others])
                 self.assertEqual(calls[calls.index(release_delete(2)) + 1], LIST_RELEASES)
-                self.assertIn(f'still uses {OLD_MX4200}; retaining tag', result.stdout)
+                self.assertIn(f'still uses {OLD_MX4200}; retaining tag' if others else
+                              'stopping cleanup for both groups', result.stdout)
                 if diagnostic:
                     self.assertIn(diagnostic, result.stderr)
 

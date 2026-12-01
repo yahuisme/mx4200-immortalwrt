@@ -19,6 +19,22 @@ class safety:
                 (output / name).write_bytes(b'fixture-not-firmware')
             return output, {}
 IMAGE = 'immortalwrt-qualcommax-ipq807x-linksys_mx4200v1-squashfs-factory.bin'
+BOARDS = ('linksys_homewrk', 'linksys_mx4200v1', 'linksys_mx4200v2', 'linksys_mx4300')
+
+
+def write_device_manifests_fixture(base):
+    """Standalone collector fixtures; assembly tests exercise the actual producer."""
+    directory = base / '.device-manifests'
+    directory.mkdir()
+    for board in BOARDS:
+        rows = ['base-files - 1.0-r1\n', 'curl - 8.1-r1\n']
+        if board != 'linksys_homewrk':
+            rows.extend(('luci-app-advanced-reboot - 1-r1\n',
+                         'luci-i18n-advanced-reboot-zh-cn - 1-r1\n'))
+        (directory / (board + '.manifest')).write_text(''.join(rows))
+    return directory
+
+
 def prepare(base):
     for path in [base, base/'feeds/packages']:
         path.mkdir(parents=True, exist_ok=True)
@@ -34,6 +50,89 @@ def prepare(base):
 
 
 class BuildRecordTests(unittest.TestCase):
+    def test_strict_device_manifests_are_bound_to_the_eight_image_bytes(self):
+        # Run the actual Actions step, relocating only the Docker mount paths.
+        shell = '''
+docker_exec() {
+    [ "$1" = DK ] && [ "$2" = python3 ] && [ "$3" = /cache-scripts/build_record.py ] && [ "$5" = /build-record ] || return 2
+    python3 "$RECORD_HELPER" "$4" build-record "${@:6}"
+}
+''' + step('Collect build record')['run']
+        for fault, diagnostic in (
+                ('ok', None), ('common-only', 'Missing device manifest'),
+                ('missing', 'Missing device manifest: linksys_homewrk'),
+                ('extra', 'Unexpected device manifest: linksys_unknown.manifest'),
+                ('malformed', 'Invalid device manifest: linksys_homewrk'),
+                ('symlink', 'Invalid device manifest: linksys_homewrk'),
+                ('wrong-board', 'Invalid device manifest: linksys_homewrk'),
+                ('image-missing', 'Firmware images invalid:')):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                output, _ = safety.ReleaseTests().fixture(base)
+                prepare(base)
+                record = base / 'build-record'
+                for image in output.iterdir():
+                    if image.suffix in ('.bin', '.ubi'):
+                        image.write_bytes(image.name.encode())  # Distinct image hashes per board/type.
+                if fault != 'common-only':
+                    manifests = write_device_manifests_fixture(base)
+                    home = manifests / 'linksys_homewrk.manifest'
+                    if fault == 'missing':
+                        home.unlink()
+                    elif fault == 'extra':
+                        (manifests / 'linksys_unknown.manifest').write_bytes(home.read_bytes())
+                    elif fault == 'malformed':
+                        home.write_text('curl - 1\ncurl - 2\n')
+                    elif fault == 'symlink':
+                        home.rename(base / 'loose.manifest')
+                        home.symlink_to(base / 'loose.manifest')
+                    elif fault == 'wrong-board':
+                        home.write_bytes((manifests / 'linksys_mx4200v1.manifest').read_bytes())
+                    elif fault == 'image-missing':
+                        (output / IMAGE).unlink()
+                result = subprocess.run(['bash', '-e', '-c', shell], cwd=base, capture_output=True, text=True,
+                                        env=dict(os.environ, DK_OPENWRT=tmp, IMAGE_ID='sha256:' + 'a'*64,
+                                                 BUILDER_FINGERPRINT='b'*64,
+                                                 RECORD_HELPER=str(ROOT / 'scripts/build_record.py')))
+                self.assertEqual(result.returncode == 0, diagnostic is None, result.stdout + result.stderr)
+                self.assertTrue((record / 'diagnostics.json').is_file(), result.stderr)
+                errors = json.loads((record / 'diagnostics.json').read_text())['errors']
+                if diagnostic:
+                    self.assertTrue(any(diagnostic in error for error in errors), errors)
+                    self.assertIn(diagnostic, result.stdout)  # Failed collector logged through CI.
+                else:
+                    self.assertFalse(errors)
+                data = json.loads((record / 'build.json').read_text())
+                package_manifests = data['package_manifests']
+                self.assertEqual(package_manifests['common'], ['targets/qualcommax/ipq807x/fixture.manifest'])
+                self.assertEqual((record / 'targets/qualcommax/ipq807x/fixture.manifest').read_text(),
+                                 'fixture - 1\n')
+                self.assertTrue((record / 'final.config').is_file())
+                self.assertFalse(list(record.rglob('*.bin')) + list(record.rglob('*.ubi')) + list(record.rglob('*.itb')))
+                devices = package_manifests['devices']
+                if fault == 'common-only':
+                    self.assertFalse(devices)
+                    self.assertEqual(len(data['images']), 8)
+                elif fault == 'image-missing':
+                    self.assertEqual(set(devices), set(BOARDS))
+                    self.assertTrue(all(not row['images'] for row in devices.values()))
+                elif fault == 'ok':
+                    self.assertEqual(set(devices), set(BOARDS))
+                    self.assertEqual(len(data['images']), 8)
+                    for board, row in devices.items():
+                        manifest = record / row['path']
+                        self.assertEqual(manifest.read_bytes(), (manifests / manifest.name).read_bytes())
+                        self.assertEqual(row['digest'], 'sha256:' + hashlib.sha256(manifest.read_bytes()).hexdigest())
+                        self.assertEqual(len(row['images']), 2)
+                        self.assertEqual(row['images'], [image for image in data['images']
+                                                         if '-' + board + '-' in image['name']])
+                        for image in row['images']:
+                            expected = (output / image['name']).read_bytes()
+                            self.assertEqual(image['digest'], 'sha256:' + hashlib.sha256(expected).hexdigest())
+                            self.assertEqual(image['size'], len(expected))
+                elif fault != 'extra':
+                    self.assertEqual(set(devices), set(BOARDS) - {'linksys_homewrk'})
+
     def test_actual_helper_success_and_missing_metadata(self):
         for missing in ('', '.config', '.external-packages/provenance.json', 'manifest', 'feed'):
             with self.subTest(missing=missing), tempfile.TemporaryDirectory() as tmp:

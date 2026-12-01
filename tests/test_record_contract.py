@@ -154,7 +154,7 @@ class RecordContract(unittest.TestCase):
         helper = module('verify_release')
         for fault in ('ok', 'missing', 'extra', 'duplicate', 'name', 'size', 'state', 'digest',
                       'tag', 'title', 'missing-title', 'missing-id', 'invalid-id', 'draft', 'prerelease',
-                      'download', 'download-wrong', 'download-failure'):
+                      'download', 'download-wrong', 'download-failure', 'download-invalid-id'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 group = 'mx4300-homewrk'
@@ -178,6 +178,7 @@ class RecordContract(unittest.TestCase):
                 if fault in ('draft', 'prerelease'): release[fault] = True
                 if fault.startswith('download'):
                     for asset in assets: asset.pop('digest')
+                if fault == 'download-invalid-id': assets[0]['id'] = '1'
                 class Download:
                     stdout = io.BytesIO(b'wrong' if fault == 'download-wrong' else b'fixture image')
                     def __enter__(self):
@@ -190,7 +191,7 @@ class RecordContract(unittest.TestCase):
                     if endpoint == 'repos/fixture/repo/releases/tags/tag%2Fa':
                         return json.dumps(release).encode()
                     if endpoint == 'repos/fixture/repo/git/ref/tags/tag%2Fa':
-                        return json.dumps(dict(object=dict(type='commit', sha='a' * 40))).encode()
+                        return json.dumps(dict(ref='refs/tags/tag/a', object=dict(type='commit', sha='a' * 40))).encode()
                     raise AssertionError('Unexpected API call: ' + repr(args))
                 with patch.dict(os.environ, GITHUB_REPOSITORY='fixture/repo', GITHUB_SHA='a' * 40), \
                      patch.object(helper.subprocess, 'check_output', side_effect=response) as api, \
@@ -203,6 +204,7 @@ class RecordContract(unittest.TestCase):
                         self.assertEqual(download.call_count, len(expected) if fault == 'download' else 0)
                     else:
                         with self.assertRaises(ValueError): helper.verify('tag/a', inventory, group)
+                        if fault == 'download-invalid-id': download.assert_not_called()
 
     def test_actual_tag_commit_must_match_workflow_sha(self):
         helper = module('verify_release')
@@ -218,7 +220,7 @@ class RecordContract(unittest.TestCase):
                     responses = {
                         'repos/fixture/repo/releases/tags/tag%2Fa': release,
                         'repos/fixture/repo/git/ref/tags/tag%2Fa':
-                            dict(object=dict(type='commit', sha=actual)),
+                            dict(ref='refs/tags/tag/a', object=dict(type='commit', sha=actual)),
                     }
                     with patch.dict(os.environ, GITHUB_REPOSITORY='fixture/repo', GITHUB_SHA='a' * 40), \
                          patch.object(helper.subprocess, 'check_output', side_effect=
@@ -259,7 +261,7 @@ class RecordContract(unittest.TestCase):
                         if endpoint == 'repos/fixture/repo/releases/tags/tag%2Fa':
                             return json.dumps(release).encode()
                         if endpoint == 'repos/fixture/repo/git/ref/tags/tag%2Fa':
-                            return json.dumps(dict(object=dict(type='tag', sha=first))).encode()
+                            return json.dumps(dict(ref='refs/tags/tag/a', object=dict(type='tag', sha=first))).encode()
                         prefix = 'repos/fixture/repo/git/tags/'
                         if endpoint.startswith(prefix):
                             sha = endpoint[len(prefix):]

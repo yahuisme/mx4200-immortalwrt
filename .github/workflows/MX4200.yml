@@ -176,15 +176,42 @@ jobs:
       run: python3 scripts/cache_recovery.py invalidate 'tb-v1-mx4200-arm64-' '${{ steps.tb_inputs.outputs.key }}' --poisoned '${{ steps.tb_restore.outputs.poisoned }}' >> "$GITHUB_OUTPUT"
 
     - name: Download sources
+      id: download
+      env:
+        RESTORED_DL_KEY: ${{ steps.dl_restore.outputs.matched-key }}
       run: |
         # Restore host tools before download; keep cold download work for compilation.
-        # shellcheck disable=SC2016
-        docker_exec DK bash -e -c '
-          cd $DK_OPENWRT
-          umask 022
-          git config --global tar.umask 0022
-          make download -j8 || exit 1
-        '
+        download_sources() {
+          # shellcheck disable=SC2016
+          docker_exec DK bash -e -c '
+            cd "$DK_OPENWRT"
+            umask 022
+            git config --global tar.umask 0022
+            make download -j8
+          '
+        }
+        matched=${RESTORED_DL_KEY:-}
+        if [ -z "$matched" ]; then
+          download_sources
+        else
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          set -o pipefail
+          if download_sources 2>&1 | tee "$log"; then
+            :
+          else
+            statuses=("${PIPESTATUS[@]}")
+            [ "${statuses[1]}" = 0 ] || exit "${statuses[1]}"
+            # The native downloader has already removed the mismatched files.
+            if ! grep -Eq '^Hash of the local file .+ does not match \(file: [[:xdigit:]]+, requested: [[:xdigit:]]+\) - deleting download\.$' "$log"; then
+              exit "${statuses[0]}"
+            fi
+            echo '::warning::Restored download did not match the recipe; retrying native download once.'
+            download_sources
+            matched=
+          fi
+        fi
+        printf 'matched-key=%s\n' "$matched" >> "$GITHUB_OUTPUT"
 
     - name: Compile firmware
       env:
@@ -282,9 +309,11 @@ jobs:
     # Go can add dl/go-mod-cache entries during compilation, after make download.
     - name: Check download cache changes
       id: dl_changed
+      env:
+        RESTORED_DL_KEY: ${{ steps.download.outputs.matched-key }}
       run: |
         # Publish the result only after a successful comparison.
-        if ! change=$(sudo python3 scripts/dlcache.py check dlcache "$RUNNER_TEMP/dlcache-before.json" --restored '${{ steps.dl_restore.outputs.matched-key }}'); then
+        if ! change=$(sudo python3 scripts/dlcache.py check dlcache "$RUNNER_TEMP/dlcache-before.json" --restored "${RESTORED_DL_KEY:-}"); then
           echo '::warning::Download cache comparison failed; skipping its save.'
           change=save=false
         fi
@@ -368,7 +397,7 @@ jobs:
         printf 'repository=%s\nworkflow_sha=%s\nrun_id=%s\nrun_attempt=%s\nrunner_os=%s\nrunner_arch=%s\nimage_id=%s\nbuilder_fingerprint=%s\n' \
           "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
           "$RUNNER_OS" "$RUNNER_ARCH" "$IMAGE_ID" "$BUILDER_FINGERPRINT" > build-record/environment.txt
-        docker_exec DK python3 /cache-scripts/build_record.py "$DK_OPENWRT" /build-record > build-record/collection.log 2>&1 || { cat build-record/collection.log; exit 1; }
+        docker_exec DK python3 /cache-scripts/build_record.py "$DK_OPENWRT" /build-record --require-device-manifests > build-record/collection.log 2>&1 || { cat build-record/collection.log; exit 1; }
         [[ "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ && "$BUILDER_FINGERPRINT" =~ ^[0-9a-f]{64}$ ]]
 
     - name: Upload build record
@@ -475,30 +504,75 @@ jobs:
             raise ValueError('Release groups must share revision and timestamp')
         Path(sys.argv[1]).write_text(json.dumps(inventory))
         PY
-        # A single build supplies two independent releases. Keep MX4200 as the
-        # repository's latest download; the second group has its own tag.
-        declare -A tags release_ids
+        declare -A tags draft_urls draft_ids release_ids
+        for GROUP in mx4200 mx4300-homewrk; do
+          tags[$GROUP]=$(jq -er --arg group "$GROUP" '.[$group].tag' "$inventory")
+        done
+        release_tags=("${tags[mx4200]}" "${tags[mx4300-homewrk]}")
+        release_inventory="repos/$GITHUB_REPOSITORY/releases?per_page=100"
+        # Check both existing refs before writes. POST is create-only: if a
+        # concurrent creator wins, fail rather than overwrite or move its tag.
+        missing_tags=$(python3 scripts/verify_release.py --check-tags "${release_tags[@]}")
+        while IFS= read -r tag; do
+          [ -n "$tag" ] || continue
+          current_main
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" --silent
+        done <<< "$missing_tags"
+        python3 scripts/verify_release.py --require-tags "${release_tags[@]}"
         for GROUP in mx4200 mx4300-homewrk; do
           current_main
-          VERSION=$(jq -er --arg group "$GROUP" '.[$group].tag' "$inventory")
+          VERSION=${tags[$GROUP]}
           names=$(jq -er --arg group "$GROUP" '.[$group].assets | keys[]' "$inventory")
           mapfile -t IMAGES <<< "$names"
           IMAGES=("${IMAGES[@]/#/firmware/$GROUP/}")
+          draft_urls[$GROUP]=$(gh release create "$VERSION" "${IMAGES[@]}" --target "$GITHUB_SHA" \
+            --verify-tag --title "$VERSION" --notes-file "firmware/$GROUP/release-notes.md" --prerelease=false --draft)
+          printf 'Created draft: %s\n' "${draft_urls[$GROUP]}"
+        done
+        # A draft URL may contain an untagged-* slug. Resolve the returned URL
+        # and intended tag together, then verify and publish by numeric ID.
+        drafts=$(gh api --paginate --slurp "$release_inventory")
+        for GROUP in mx4200 mx4300-homewrk; do
+          VERSION=${tags[$GROUP]}
+          if ! id=$(jq -er --arg url "${draft_urls[$GROUP]}" --arg tag "$VERSION" '
+            [.[][] | select(.draft == true and .html_url == $url and .tag_name == $tag)]
+            | select(length == 1 and $url != "") | .[0].id
+            | select(type == "number" and . > 0 and floor == .)' <<< "$drafts"); then
+            echo "::error::Could not identify exactly one uploaded draft for $VERSION" >&2
+            exit 1
+          fi
+          draft_ids[$GROUP]=$(python3 scripts/verify_release.py --group "$GROUP" --draft-id "$id" "$VERSION" "$inventory")
+        done
+        if [ "${draft_ids[mx4200]}" = "${draft_ids[mx4300-homewrk]}" ]; then
+          echo '::error::Expected distinct draft release IDs' >&2
+          exit 1
+        fi
+        # Release edits cannot be atomic with these checks or with each other.
+        # Recheck both refs before each public edit; keep MX4200 as Latest.
+        for GROUP in mx4200 mx4300-homewrk; do
+          VERSION=${tags[$GROUP]}
+          id=${draft_ids[$GROUP]}
           LATEST=false
           [ "$GROUP" != mx4200 ] || LATEST=true
-          gh release create "$VERSION" "${IMAGES[@]}" --target "$GITHUB_SHA" --title "$VERSION" --notes-file "firmware/$GROUP/release-notes.md" --latest="$LATEST" --prerelease=false --draft=false
-          release_ids[$GROUP]=$(python3 scripts/verify_release.py --group "$GROUP" "$VERSION" "$inventory")
-          tags[$GROUP]=$VERSION
+          python3 scripts/verify_release.py --require-tags "${release_tags[@]}"
+          current_main
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" \
+            -F draft=false -f make_latest="$LATEST" --silent
+          release_ids[$GROUP]=$(python3 scripts/verify_release.py --group "$GROUP" --expected-id "$id" "$VERSION" "$inventory")
         done
         # Plan retention for both verified groups from the same inventory.
         select_old_releases() {
           python3 scripts/release_retention.py "${tags[mx4200]}" "${tags[mx4300-homewrk]}" \
             "${release_ids[mx4200]}" "${release_ids[mx4300-homewrk]}"
         }
-        release_inventory="repos/$GITHUB_REPOSITORY/releases?per_page=100"
+        refresh_releases() {
+          releases=$(gh api --paginate --slurp "$release_inventory") &&
+            eligible=$(select_old_releases <<< "$releases")
+        }
         current_main
-        if releases=$(gh api --paginate --slurp "$release_inventory") &&
-          old_releases=$(select_old_releases <<< "$releases"); then
+        if refresh_releases; then
+          old_releases=$eligible
           while IFS=$'\t' read -r id tag published; do
             [ -n "$id" ] || continue
             endpoint="repos/$GITHUB_REPOSITORY/releases/$id"
@@ -513,20 +587,32 @@ jobs:
               echo "::warning::Could not read the Git ref for $tag; retaining tag"
               tag_sha=
             fi
+            if ! refresh_releases; then
+              echo '::warning::Release inventory unavailable or inconsistent; stopping cleanup for both groups'
+              break
+            fi
+            candidate="$id"$'\t'"$tag"$'\t'"$published"
+            if [[ $'\n'"$eligible"$'\n' != *$'\n'"$candidate"$'\n'* ]]; then
+              echo "::warning::Release $tag (ID $id) is no longer eligible; retaining it"
+              continue
+            fi
             current_main
             if ! gh api --method DELETE "$endpoint"; then
               echo "::warning::Failed to delete release $tag (ID $id)"
               continue
             fi
-            [ -n "$tag_sha" ] || continue
             # Check every Release, including drafts and prereleases. The lease
             # protects ref changes, not concurrent Release writes or same-SHA reuse.
-            if ! releases=$(gh api --paginate --slurp "$release_inventory") ||
-              ! select_old_releases <<< "$releases" >/dev/null ||
-              ! jq -e --arg tag "$tag" 'all(.[][]; .tag_name != $tag)' <<< "$releases" >/dev/null; then
-              echo "::warning::Release inventory unavailable, inconsistent, or still uses $tag; retaining tag"
+            if ! refresh_releases ||
+              ! tag_unused=$(jq -r --arg tag "$tag" 'all(.[][]; .tag_name != $tag)' <<< "$releases"); then
+              echo "::warning::Release inventory unavailable or inconsistent; retaining tag $tag and stopping cleanup for both groups"
+              break
+            fi
+            if [ "$tag_unused" != true ]; then
+              echo "::warning::Release inventory still uses $tag; retaining tag"
               continue
             fi
+            [ -n "$tag_sha" ] || continue
             current_main
             ref="refs/tags/$tag"
             git push --no-follow-tags --force-with-lease="$ref:$tag_sha" origin ":$ref" ||

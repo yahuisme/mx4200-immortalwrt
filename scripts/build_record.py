@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Collect compact build provenance, retaining partial evidence on failure."""
+import argparse
 import hashlib
 import json
 import os
@@ -13,13 +14,15 @@ from urllib.parse import urlsplit
 try:
     from .build_profile import load
     from .firmware_images import collect as collect_images
-    from .external_packages import ARCH, REPOSITORIES
+    from .external_packages import (ADVANCED_REBOOT_PACKAGES, ARCH, DEVICE_MANIFESTS,
+                                    FORMAL_BOARDS, PACKAGE_ROW, REPOSITORIES)
 except ImportError:
     # Also support direct execution and importlib file-based test loaders.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from build_profile import load
     from firmware_images import collect as collect_images
-    from external_packages import ARCH, REPOSITORIES
+    from external_packages import (ADVANCED_REBOOT_PACKAGES, ARCH, DEVICE_MANIFESTS,
+                                   FORMAL_BOARDS, PACKAGE_ROW, REPOSITORIES)
 
 
 def validate_external(record):
@@ -67,7 +70,20 @@ def validate_external(record):
     return record
 
 
-def collect(source, destination):
+def validate_device_manifest(data, board):
+    rows = [PACKAGE_ROW.fullmatch(line) for line in data.decode('ascii').split('\n')[:-1]]
+    if not data.endswith(b'\n') or not rows or not all(rows):
+        raise ValueError('expected nonempty APK name/version rows')
+    names = [row[1] for row in rows]
+    if names != sorted(set(names)):
+        raise ValueError('expected sorted unique package names')
+    actual = ADVANCED_REBOOT_PACKAGES.intersection(names)
+    expected = set() if board == 'linksys_homewrk' else ADVANCED_REBOOT_PACKAGES
+    if actual != expected:
+        raise ValueError('unexpected Advanced Reboot package inventory for this board')
+
+
+def collect(source, destination, *, require_device_manifests=False):
     os.umask(0o022)
     source, destination = Path(source), Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
@@ -167,6 +183,7 @@ def collect(source, destination):
 
     targets = source / 'bin/targets'
     entries = []
+    manifests_record = dict(common=[], devices={})
     if profile:
         directory = targets / profile['target']
         manifests = sorted(directory.glob('*.manifest'))
@@ -174,10 +191,44 @@ def collect(source, destination):
             errors.append('No package manifest')
         for path in manifests + [directory / 'profiles.json']:
             copy(path, str(Path('targets') / path.relative_to(targets)))
+        # Native Image/Manifest reads TARGET_DIR_ORIG, not the installed device roots.
+        manifests_record['common'] = [str(Path('targets') / p.relative_to(targets)) for p in manifests]
         try:
             entries = collect_images(targets, profile)
         except (OSError, ValueError) as exc:
             errors.append('Firmware images invalid: ' + str(exc))
+        capture = source / DEVICE_MANIFESTS
+        if require_device_manifests or capture.exists() or capture.is_symlink():
+            groups = profile.get('release_groups', {}).values()
+            board_images = {board: {name for name in group['images']
+                                    if '-' + board + '-squashfs-' in name}
+                            for group in groups for board in group['profiles']}
+            if set(board_images) != set(FORMAL_BOARDS) or any(len(names) != 2 for names in board_images.values()):
+                errors.append('Device manifest boards do not match the formal image contract')
+            if capture.is_symlink() or (capture.exists() and not capture.is_dir()):
+                errors.append('Invalid device manifest directory: ' + str(capture))
+            else:
+                for path in sorted(capture.glob('*.manifest')):
+                    if path.stem not in FORMAL_BOARDS:
+                        errors.append('Unexpected device manifest: ' + path.name)
+                for board in FORMAL_BOARDS:
+                    path = capture / (board + '.manifest')
+                    try:
+                        if path.is_symlink() or not path.is_file():
+                            if not path.is_symlink() and not path.exists():
+                                errors.append('Missing device manifest: ' + board)
+                                continue
+                            raise ValueError('expected a regular, non-symlink file')
+                        data = path.read_bytes()
+                        validate_device_manifest(data, board)
+                        archived = Path('device-manifests') / path.name
+                        (destination / archived).parent.mkdir(parents=True, exist_ok=True)
+                        (destination / archived).write_bytes(data)
+                        manifests_record['devices'][board] = dict(
+                            path=str(archived), digest='sha256:' + hashlib.sha256(data).hexdigest(),
+                            images=[entry for entry in entries if entry['name'] in board_images.get(board, ())])
+                    except (OSError, ValueError) as exc:
+                        errors.append(f'Invalid device manifest: {board}: {exc}')
     write('sha256sums', ''.join(f"{e['digest'].removeprefix('sha256:')}  {profile['target']}/{e['name']}\n" for e in entries) if profile else '')
 
     environment = {}
@@ -204,7 +255,7 @@ def collect(source, destination):
     record = dict(version=1, recipe=recipe, source=next((r for r in revisions if r['name'] == 'source'), None),
                   feeds=[r for r in revisions if r['name'].startswith('feed/')],
                   custom_sources=custom, external_packages=external,
-                  builder=builder, config=config, images=entries)
+                  builder=builder, config=config, images=entries, package_manifests=manifests_record)
     if profile:
         record.update(system=profile['system'], device=profile['device'], target=profile['target'])
     write('build.json', json.dumps(record, indent=2) + '\n')
@@ -217,4 +268,8 @@ def collect(source, destination):
 
 
 if __name__ == '__main__':
-    collect(*sys.argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('source')
+    parser.add_argument('destination')
+    parser.add_argument('--require-device-manifests', action='store_true')
+    collect(**vars(parser.parse_args()))

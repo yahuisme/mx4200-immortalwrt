@@ -154,11 +154,13 @@ class WorkflowTests(unittest.TestCase):
             output = base / 'output'
             env = dict(os.environ, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(output))
             def run(name):
-                block = render(step(name)['run'], {'steps.dl_restore.outputs.matched-key': 'dl-v1-mx4200-arm64.old'})
+                item = step(name)
+                values = {'steps.download.outputs.matched-key': 'dl-v1-mx4200-arm64.old'}
+                block = render(item['run'], values)
                 if name == 'Prepare build environment':
                     block = block.split('[ -f "user/default/config.diff" ]', 1)[0]
                 result = subprocess.run(['bash', '-e', '-c', 'sudo() { "$@"; };\n' + block],
-                                        cwd=base, env=env, capture_output=True, text=True)
+                                        cwd=base, env=dict(env, **render_env(item, values)), capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
             run('Prepare build environment')
             run('Check download cache changes')
@@ -277,10 +279,11 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(len(list(dl.iterdir())), 0 if corrupt else 1)
                 if corrupt:
                     self.assertIn('unsupported linked download', result.stderr)
-                check = render(step('Check download cache changes')['run'], {
-                    'steps.dl_restore.outputs.matched-key': 'dl-v1-mx4200-arm64.previous'})
+                item = step('Check download cache changes')
+                values = {'steps.download.outputs.matched-key': 'dl-v1-mx4200-arm64.previous'}
+                check = render(item['run'], values)
                 result = subprocess.run(['bash', '-eo', 'pipefail', '-c', 'sudo() { "$@"; };\n' + check],
-                                        cwd=base, env=env, text=True, capture_output=True)
+                                        cwd=base, env=dict(env, **render_env(item, values)), text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual((base / 'output').read_text(), 'save=false\n')
 

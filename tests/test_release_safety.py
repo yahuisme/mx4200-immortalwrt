@@ -250,17 +250,15 @@ python3() {
                 result,calls=replay(base,pages,case)
                 gates=[a for a in calls if a[0]=='api' and a[1].endswith('/git/ref/heads/main')]
                 creates=[a for a in calls if a[:2]==['release','create']]
+                publishes=[a for a in calls if a[:3]==['api','--method','PATCH']]
                 deletes=[a for a in calls if is_delete(a)]
                 self.assertEqual(result.returncode==0,case in ('fresh','annotated','stale','advance'),result.stderr)
-                self.assertEqual(len(creates),2 if case in ('fresh','annotated','advance','recheck-error') else
-                                 0 if case in ('stale','error','empty','malformed') else 1)
-                self.assertEqual(len(gates),8 if case in ('fresh','annotated') else
-                                 4 if case in ('advance','recheck-error') else
-                                 1 if case in ('stale','error','empty','malformed') else 2)
-                tag_refs=[a for a in calls if a[0]=='api' and '/git/ref/tags/' in a[1]]
-                self.assertEqual(len(tag_refs),4 if case in ('fresh','annotated') else
-                                 2 if case in ('advance','recheck-error') else
-                                 1 if case in ('tag-error','tag-ref-error') else 0)
+                self.assertEqual(len(creates), 0 if case in ('stale','error','empty','malformed','tag-error','tag-ref-error')
+                                 else 1 if case == 'create-error' else 2)
+                self.assertEqual(len(publishes), 2 if case in ('fresh','annotated','advance','recheck-error') else 0)
+                self.assertEqual(calls[0], gates[0])
+                for mutation in creates + publishes + deletes:
+                    self.assertIn(calls[calls.index(mutation) - 1], gates)
                 self.assertEqual(deletes,
                                  paired_deletes((2, OLD_MX4200), (4, OLD_MX4300))
                                  if case in ('fresh','annotated') else [])

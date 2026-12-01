@@ -11,16 +11,7 @@ import test_release_safety as release
 from test_cache_workflow import ROOT
 from test_cache_helper import GH, entry
 from test_dual_publish import is_delete
-from test_record_collection import prepare
-READBACK = """
-    from urllib.parse import unquote
-    tag=unquote(a[1].split('/releases/tags/')[1])
-    group='mx4300-homewrk' if tag.startswith('MX4300-ImmortalWrt-') else 'mx4200'
-    assets=[dict(name=p.name,size=p.stat().st_size,state='uploaded',digest='sha256:'+__import__('hashlib').sha256(p.read_bytes()).hexdigest()) for p in (Path('firmware')/group).iterdir() if p.suffix in ('.bin','.ubi','.itb')]
-    print(json.dumps(dict(id=1 if group == 'mx4200' else 2,
-                          tag_name=tag,name=tag,draft=False,prerelease=False,assets=assets)))
-"""
-
+from test_record_collection import prepare, write_device_manifests_fixture
 class CachePublicationIntegrationTests(unittest.TestCase):
     def test_stage_status_gate_after_complete_cache_tail(self):
         publish = step('Publish firmware and prune releases')
@@ -39,6 +30,9 @@ class CachePublicationIntegrationTests(unittest.TestCase):
             output, profiles = release.ReleaseTests().fixture(base)
             (base / "bin").symlink_to(base / "openwrt_bin")
             prepare(base)
+            manifests = write_device_manifests_fixture(base)
+            if fault == 'device-manifest':
+                (manifests / 'linksys_homewrk.manifest').unlink()
             sha = subprocess.check_output(['git', '-C', str(base), 'rev-parse', '--verify', 'HEAD'], text=True)
             (base / 'build-record/source-sha.txt').write_text(sha)
             profiles['version_code'] = 'r123-' + sha.strip()[:10]
@@ -58,20 +52,47 @@ class CachePublicationIntegrationTests(unittest.TestCase):
             old = [entry(1, 'cc-v1-mx4200-arm64.old'), entry(2, 'tc-v1-mx4200-arm64-old'), entry(3, 'dl-v1-mx4200-arm64.old')]
             state.write_text(json.dumps(dict(entries=old, calls=[], reads=0,
                                              fail_reads=[2] if fault == 'readback' else [8] if fault == 'bootstrap_readback' else [])))
-            gh = GH.replace("if a == ['api', '--paginate'", """if a[:2] == ['api', 'repos/fixture/repo/git/ref/heads/main']:
+            gh = GH.replace("if a == ['api', '--paginate'", r"""if a[:2] == ['api', 'repos/fixture/repo/git/ref/heads/main']:
     p.write_text(json.dumps(s)); print(os.environ['GITHUB_SHA']); sys.exit(0)
 elif a[0] == 'api' and '/releases/tags/' in a[1]:
+    tag = a[1].split('/releases/tags/')[1]
+    row = next(row for row in s['release_rows'] if row['tag_name'] == tag)
+    assert row['draft'] is False
+    p.write_text(json.dumps(s)); print(json.dumps(row)); sys.exit(0)
+elif a[:3] == ['api', '--method', 'PATCH']:
+    row = next(row for row in s['release_rows'] if row['id'] == int(a[3].rsplit('/', 1)[1]))
+    latest = 'true' if row['tag_name'].startswith('MX4200-') else 'false'
+    assert a[4:] == ['-F', 'draft=false', '-f', 'make_latest=' + latest, '--silent'] and row['draft']
+    row.update(draft=False, published_at='2026-01-01T00:00:00Z')
     p.write_text(json.dumps(s))
-""" + READBACK + """
     sys.exit(0)
+elif a[0] == 'api' and a[1].startswith('repos/fixture/repo/releases/') and a[1].rsplit('/', 1)[1].isdigit():
+    row = next(row for row in s['release_rows'] if row['id'] == int(a[1].rsplit('/', 1)[1]))
+    p.write_text(json.dumps(s)); print(json.dumps(row)); sys.exit(0)
 elif a[0] == 'api' and '/git/ref/tags/' in a[1]:
-    p.write_text(json.dumps(s)); print(json.dumps(dict(object=dict(type='commit',sha=os.environ['GITHUB_SHA'])))); sys.exit(0)
+    tag = a[1].split('/git/ref/tags/')[1]
+    assert a[2:] in ([], ['--include'])
+    if a[2:]:
+        print('HTTP/2.0 200 OK\nContent-Type: application/json\r\n\r\n', end='')
+    ref = dict(ref='refs/tags/' + tag, object=dict(type='commit', sha=os.environ['GITHUB_SHA']))
+    p.write_text(json.dumps(s)); print(json.dumps(ref)); sys.exit(0)
 elif a[:2] == ['release', 'create']:
-    p.write_text(json.dumps(s)); sys.exit(19 if os.environ['FAULT']=='publish' else 0)
+    assert '--draft' in a and '--verify-tag' in a
+    if os.environ['FAULT'] == 'publish':
+        p.write_text(json.dumps(s)); sys.exit(19)
+    import hashlib
+    tag = a[2]
+    rows = s.setdefault('release_rows', [])
+    draft_id = len(rows) + 1
+    url = f'https://github.com/fixture/repo/releases/tag/untagged-{draft_id}'
+    assets = []
+    for path in map(Path, a[3:a.index('--target')]):
+        body = path.read_bytes()
+        assets.append(dict(name=path.name, size=len(body), state='uploaded', digest='sha256:' + hashlib.sha256(body).hexdigest()))
+    rows.append(dict(id=draft_id, tag_name=tag, name=tag, html_url=url, draft=True, prerelease=False, assets=assets))
+    p.write_text(json.dumps(s)); print(url); sys.exit(0)
 elif a == ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_page=100']:
-    tags=[c[c.index('create')+1] for c in s['calls'] if c[:2] == ['release', 'create']]
-    rows=[dict(id=i, tag_name=tag, draft=False, prerelease=False, published_at='2026-01-01T00:00:00Z') for i, tag in enumerate(tags, 1)]
-    p.write_text(json.dumps(s)); print(json.dumps([rows])); sys.exit(0)
+    p.write_text(json.dumps(s)); print(json.dumps([s['release_rows']])); sys.exit(0)
 elif a == ['api', '--paginate'""")
             (base / 'gh').write_text(gh)
             (base / 'gh').chmod(0o755)
@@ -102,7 +123,7 @@ docker_exec() {
     if [ "$1" = git ]; then
         command "$@"
     elif [ "$1" = python3 ] && [ "$2" = /cache-scripts/build_record.py ]; then
-        python3 scripts/build_record.py "$DK_OPENWRT" build-record
+        python3 scripts/build_record.py "$DK_OPENWRT" build-record "${@:5}"
     elif [ "$1" = python3 ] && [ "$2" = /cache-scripts/cache.py ]; then
         [ "$FAULT" != package ] || return 17
         if [ "$FAULT" = download_pack ] && [ "$3" = dl ]; then
@@ -204,6 +225,7 @@ export -f make docker_exec sudo python3 git official_download
         for fault, collect, upload, publish, job in (
             ('none', 'success', 'success', 'success', 'success'),
             ('metadata', 'failure', 'success', 'skipped', 'failure'),
+            ('device-manifest', 'failure', 'success', 'skipped', 'failure'),
             ('upload', 'success', 'failure', 'skipped', 'failure'),
         ):
             with self.subTest(fault=fault):
@@ -212,6 +234,8 @@ export -f make docker_exec sudo python3 git official_download
                 self.assertEqual(outcomes['Upload build record'], upload, log)
                 self.assertEqual(outcomes['Publish firmware and prune releases'], publish, log)
                 self.assertEqual(outcomes['job'], job, log)
+                if fault == 'device-manifest':
+                    self.assertIn('Missing device manifest: linksys_homewrk', log)
 
     def test_compile_cache_state_branches_use_production_env(self):
         for tc, tb, want_make, want_pack in (('false', 'false', True, True),

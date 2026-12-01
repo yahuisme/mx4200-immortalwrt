@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail closed before retention unless release identity and image bytes match."""
+"""Bind release tags and verify draft/public release identity and image bytes."""
 import hashlib
 import json
 import os
@@ -35,21 +35,42 @@ def expected_assets(path, group, tag):
     return inventory[group]['assets']
 
 
-def verify(tag, inventory, group):
-    expected = expected_assets(inventory, group, tag)
+def expected_commit():
     workflow_sha = os.environ.get('GITHUB_SHA', '')
     if not re.fullmatch(r'[0-9a-f]{40}', workflow_sha):
         raise ValueError('GITHUB_SHA must be an explicit full commit SHA')
-    repository = os.environ['GITHUB_REPOSITORY']
-    release = json.loads(subprocess.check_output([
-        'gh', 'api', f'repos/{repository}/releases/tags/{quote(tag, safe="")}']))
-    release_id = release.get('id')
-    if (release.get('tag_name') != tag or release.get('name') != tag
-            or type(release_id) is not int or release_id <= 0
-            or release.get('draft') is not False or release.get('prerelease') is not False):
-        raise ValueError('Unexpected release identity/state')
-    target = json.loads(subprocess.check_output([
-        'gh', 'api', f'repos/{repository}/git/ref/tags/{quote(tag, safe="")}'])).get('object')
+    return workflow_sha
+
+
+def tag_ref(endpoint, allow_missing):
+    args = ['gh', 'api', endpoint]
+    if not allow_missing:
+        return json.loads(subprocess.check_output(args))
+    # Distinguish a confirmed absent ref from transport, auth or API failures.
+    # gh --include writes the status line followed by headers and the JSON body.
+    response = subprocess.run([*args, '--include'], stdout=subprocess.PIPE)
+    headers, separator, body = response.stdout.partition(b'\r\n\r\n')
+    status = re.fullmatch(rb'HTTP/\d(?:\.\d)? (\d{3})(?: [^\r\n]*)?',
+                          headers.splitlines()[0] if headers else b'')
+    if separator and status and response.returncode == 1 and status[1] == b'404':
+        error = json.loads(body)
+        if isinstance(error, dict) and error.get('message') == 'Not Found':
+            return None
+    if response.returncode or not separator or not status or status[1] != b'200':
+        raise ValueError('Cannot determine exact release tag ref: ' + endpoint)
+    ref = json.loads(body)
+    if not isinstance(ref, dict):
+        raise ValueError('Malformed exact release tag ref: ' + endpoint)
+    return ref
+
+
+def verify_tag(tag, repository, workflow_sha, allow_missing=False):
+    ref = tag_ref(f'repos/{repository}/git/ref/tags/{quote(tag, safe="")}', allow_missing)
+    if ref is None and allow_missing:
+        return False
+    if not isinstance(ref, dict) or ref.get('ref') != f'refs/tags/{tag}':
+        raise ValueError('Missing or unexpected exact release tag ref: ' + tag)
+    target = ref.get('object')
     seen = set()
     # At most ten annotated tag objects; never follow a cycle or a non-tag object.
     for _ in range(11):
@@ -59,8 +80,8 @@ def verify(tag, inventory, group):
         sha = target['sha']
         if target.get('type') == 'commit':
             if sha != workflow_sha:
-                raise ValueError('Release tag commit does not match GITHUB_SHA')
-            break
+                raise ValueError('Release tag commit does not match GITHUB_SHA: ' + tag)
+            return True
         if target.get('type') != 'tag' or sha in seen:
             raise ValueError('Unexpected release tag object type or cycle')
         seen.add(sha)
@@ -68,6 +89,23 @@ def verify(tag, inventory, group):
             raise ValueError('Release tag chain exceeds dereference limit')
         target = json.loads(subprocess.check_output([
             'gh', 'api', f'repos/{repository}/git/tags/{sha}'])).get('object')
+
+
+def verify(tag, inventory, group, *, draft_id=None, expected_id=None):
+    expected = expected_assets(inventory, group, tag)
+    workflow_sha = expected_commit()
+    repository = os.environ['GITHUB_REPOSITORY']
+    draft = draft_id is not None
+    selector = str(draft_id) if draft else f'tags/{quote(tag, safe="")}'
+    release = json.loads(subprocess.check_output(['gh', 'api', f'repos/{repository}/releases/{selector}']))
+    release_id = release.get('id')
+    if (release.get('tag_name') != tag or release.get('name') != tag
+            or type(release_id) is not int or release_id <= 0
+            or (draft and release_id != draft_id)
+            or (expected_id is not None and release_id != expected_id)
+            or release.get('draft') is not draft or release.get('prerelease') is not False):
+        raise ValueError('Unexpected release identity/state: ' + tag)
+    verify_tag(tag, repository, workflow_sha)
     assets = release['assets']
     if len(assets) != len(expected):
         raise ValueError('Release asset count mismatch')
@@ -85,7 +123,10 @@ def verify(tag, inventory, group):
         else:
             # Older GitHub assets may lack digest metadata. Stream a readback,
             # avoiding another firmware-sized allocation or temporary artifact.
-            with subprocess.Popen(['gh', 'api', f'repos/{repository}/releases/assets/{asset["id"]}',
+            asset_id = asset.get('id')
+            if type(asset_id) is not int or asset_id <= 0:
+                raise ValueError('Missing or invalid release asset ID: ' + name)
+            with subprocess.Popen(['gh', 'api', f'repos/{repository}/releases/assets/{asset_id}',
                                    '-H', 'Accept: application/octet-stream'], stdout=subprocess.PIPE) as proc:
                 assert proc.stdout is not None
                 downloaded = hashlib.sha256()
@@ -94,15 +135,32 @@ def verify(tag, inventory, group):
                 actual = 'sha256:' + downloaded.hexdigest()
                 if proc.wait() or actual != digest:
                     raise ValueError('Release asset download mismatch: ' + name)
-    print('Verified release title, tag commit, image names, count, sizes, uploaded state and SHA-256', file=sys.stderr)
+    state = 'draft' if draft else 'published release'
+    print(f'Verified {state} {tag} (ID {release_id}): title, tag commit, asset names, sizes and SHA-256', file=sys.stderr)
     return release_id
 
 
-if __name__ == '__main__':
+def main():
     import argparse
+    if sys.argv[1:2] in (['--check-tags'], ['--require-tags']):
+        _, mode, *tags = sys.argv
+        if len(tags) != 2 or len(set(tags)) != 2:
+            raise ValueError('Expected two distinct production release tags')
+        sha, repository = expected_commit(), os.environ['GITHUB_REPOSITORY']
+        missing = [tag for tag in tags if not verify_tag(tag, repository, sha, mode == '--check-tags')]
+        for tag in missing:
+            print(tag)
+        return
     parser = argparse.ArgumentParser()
     parser.add_argument('--group', required=True)
+    identities = parser.add_mutually_exclusive_group()
+    identities.add_argument('--draft-id', type=int)
+    identities.add_argument('--expected-id', type=int)
     parser.add_argument('tag')
     parser.add_argument('inventory')
     args = parser.parse_args()
-    print(verify(args.tag, args.inventory, args.group))
+    print(verify(args.tag, args.inventory, args.group, draft_id=args.draft_id, expected_id=args.expected_id))
+
+
+if __name__ == '__main__':
+    main()

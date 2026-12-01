@@ -26,6 +26,10 @@ DEVICE_ROOTFS_PREPARE = '\t$(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR
 ADVANCED_REBOOT_CHECK = '\tpython3 /cache-scripts/external_packages.py verify-advanced-reboot $(mkfs_cur_target_dir) '
 HOMEWRK_ROOT = '$(filter $*,$(ROOTFS_ID/linksys_homewrk))'
 OTHER_ROOT = '$(filter $*,$(foreach model,mx4200v1 mx4200v2 mx4300,$(ROOTFS_ID/linksys_$(model))))'
+FORMAL_BOARDS = ('linksys_homewrk', 'linksys_mx4200v1', 'linksys_mx4200v2', 'linksys_mx4300')
+DEVICE_MANIFESTS = '.device-manifests'
+ADVANCED_REBOOT_PACKAGES = {'luci-app-advanced-reboot', 'luci-i18n-advanced-reboot-zh-cn'}
+PACKAGE_ROW = re.compile(r'([A-Za-z0-9_.+\-]+) - ([A-Za-z0-9_.+~\-]+)')
 
 
 def replace_once(text, old, new, path):
@@ -185,9 +189,22 @@ def snapshot_assembly_updates(root, texts):
             '\t\t--repositories-file /dev/null --repository file://$(PACKAGE_DIR_ALL)/packages.adb\n',
             '\t$(call apk,$(mkfs_cur_target_dir),mx-external) --no-scripts \\\n'
             '\t\t--repositories-file /dev/null --repository file://$(PACKAGE_DIR_ALL)/packages.adb\n')
-    replace(image, DEVICE_ROOTFS_PREPARE,
-            '\t$(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR)/files,,mx-external)\n'
-            + ADVANCED_REBOOT_CHECK + f'$(if {HOMEWRK_ROOT},homewrk,$(if {OTHER_ROOT},other,unknown))\n')
+    # Match every formal board pointing at this native package-list ID. Both
+    # images per board consume the same verified target-dir root.
+    rule = '\ntarget-dir-%: FORCE\nifneq ($(CONFIG_USE_APK),)\n'
+    rootfs_end = '\nendif\n' + DEVICE_ROOTFS_PREPARE
+    next_rule = '\n$(KDIR)/root.%: kernel_prepare\n'
+    for boundary in (rule, '\t\t-$(apk_target) del $(mkfs_packages_remove))\n',
+                     '\t\t$(apk_target) add $(mkfs_packages_add))\nelse\n',
+                     '\n    ROOTFS_ID/$(1) := $$(if $$(_PROFILE_SET),$$(call mkfs_packages_id,$$(_PACKAGES)))\n',
+                     '    $$(ROOTFS/$(1)/$(3)): $(if $(TARGET_PER_DEVICE_ROOTFS),target-dir-$$(ROOTFS_ID/$(3)))\n'):
+        if texts[image].count(boundary) != 1:
+            raise ValueError(f'Unsupported upstream assembly boundary: {root / image}')
+    boards = '$(foreach board,' + ' '.join(FORMAL_BOARDS) + ',$(if $(filter $*,$(ROOTFS_ID/$(board))),$(board)))'
+    replace(image, rootfs_end + next_rule,
+            '\nendif\n\t$(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR)/files,,mx-external)\n'
+            '\tpython3 /cache-scripts/external_packages.py verify-device "$(mkfs_cur_target_dir)" "$(TOPDIR)" '
+            + boards + '\n' + next_rule)
     return texts
 
 
@@ -325,20 +342,30 @@ def snapshot(root, apk, repositories=None):
         (destination / 'provenance.json').write_text(json.dumps(record, indent=2) + '\n')
 
 
-def installed_packages(root):
+def installed_packages(root, *, strict=False):
     installed = {}
     for block in (root / 'lib/apk/db/installed').read_text().split('\n\n'):
-        fields = dict(line.split(':', 1) for line in block.splitlines() if ':' in line)
+        rows = [line.split(':', 1) for line in block.splitlines() if ':' in line]
+        fields = dict(rows)
+        if strict and block.strip():
+            name, version = fields.get('P', ''), fields.get('V', '')
+            keys = [key for key, _ in rows]
+            if (keys.count('P') != 1 or keys.count('V') != 1 or name in installed
+                    or not PACKAGE_ROW.fullmatch(f'{name} - {version}')):
+                raise ValueError('Invalid package identity in installed APK database')
         if 'P' in fields:
             installed[fields['P']] = fields.get('V')
+    if strict and not installed:
+        raise ValueError('Empty installed APK database')
     return installed
 
 
-def verify_advanced_reboot(root, device):
+def verify_advanced_reboot(root, device, installed=None):
     root = Path(root)
-    installed = installed_packages(root)
+    if installed is None:
+        installed = installed_packages(root)
     app = 'luci-app-advanced-reboot'
-    packages = {app, 'luci-i18n-advanced-reboot-zh-cn'}
+    packages = ADVANCED_REBOOT_PACKAGES
     if device == 'homewrk':
         leftovers = sorted(packages & installed.keys())
         leftovers += sorted(str(path.relative_to(root)) for path in root.rglob('*advanced-reboot*'))
@@ -359,6 +386,25 @@ def verify_advanced_reboot(root, device):
                 raise ValueError('Supported model lost Advanced Reboot file: ' + name)
     else:
         raise ValueError('Unknown Advanced Reboot device scope: ' + device)
+
+
+def verify_device(root, source, *boards):
+    if not boards or len(set(boards)) != len(boards) or not set(boards) <= set(FORMAL_BOARDS):
+        raise ValueError('Unknown Advanced Reboot device scope: ' + ' '.join(boards))
+    homewrk = 'linksys_homewrk' in boards
+    if homewrk and len(boards) != 1:
+        raise ValueError('Ambiguous HomeWRK device root: ' + ' '.join(boards))
+    installed = installed_packages(Path(root), strict=True)
+    verify_advanced_reboot(root, 'homewrk' if homewrk else 'other', installed)
+    manifest = ''.join(f'{name} - {version}\n' for name, version in sorted(installed.items()))
+    destination = Path(source) / DEVICE_MANIFESTS
+    destination.mkdir(exist_ok=True)
+    # Publish only complete metadata, outside both the overlay and firmware bin.
+    with tempfile.TemporaryDirectory(dir=destination) as tmp:
+        path = Path(tmp) / 'packages.manifest'
+        for board in boards:
+            path.write_text(manifest, encoding='ascii')
+            path.replace(destination / (board + '.manifest'))
 
 
 def verify_root(root, provenance):
@@ -436,5 +482,7 @@ if __name__ == '__main__':
         verify_root(*sys.argv[2:])
     elif sys.argv[1] == 'verify-advanced-reboot':
         verify_advanced_reboot(*sys.argv[2:])
+    elif sys.argv[1] == 'verify-device':
+        verify_device(*sys.argv[2:])
     else:
         sys.exit('Unknown external package operation')

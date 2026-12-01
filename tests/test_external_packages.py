@@ -285,6 +285,8 @@ class ExternalPackageTests(unittest.TestCase):
     def test_snapshot_boundary_drift_rejected_before_refresh_or_writes(self):
         mutations = (
             ('include/image.mk', '$(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR)/files,,mx-external)'),
+            ('include/image.mk', 'ROOTFS_ID/$(1) :='),
+            ('include/image.mk', 'target-dir-$$(ROOTFS_ID/$(3))'),
             ('include/rootfs.mk', '--keys-dir $(if $(filter mx-external,$(2))'),
             ('package/Makefile', 'define rootfs_cache_key\n'),
             ('package/Makefile', '$(eval ROOTFS_KEY:='),
@@ -385,7 +387,8 @@ class ExternalPackageTests(unittest.TestCase):
                 ('bin/apk', 'printf "<%s>\\n" "$@" >> args; echo apk >> events; '
                             'case " $* " in *" del "*) [ "${FAIL_DEL:-no}" = yes ] && exit 9; '
                             'rm -f device/lib/apk/db/installed; cp homewrk-db device/lib/apk/db/installed; '
-                            'find device -name "*advanced-reboot*" -type f -delete;; esac'),
+                            'find device -name "*advanced-reboot*" -type f -delete;; '
+                            '*" add native-extra "*) printf "\\nP:native-extra\\nV:2.0~new-r1\\n" >> device/lib/apk/db/installed;; esac'),
                 ('hash', 'sha256sum | cut -d " " -f1'),
             ):
                 path = root / name
@@ -400,7 +403,7 @@ class ExternalPackageTests(unittest.TestCase):
                               '    Path(".external-packages/files/etc/apk/keys/eamonxg.pem").touch()\n'
                               '    with open("events", "a") as f: f.write("refresh\\n")\n'
                               'else:\n'
-                              '    if sys.argv[1] == "verify-advanced-reboot":\n'
+                              '    if sys.argv[1] == "verify-device":\n'
                               f'        sys.exit(__import__("subprocess").call([sys.executable, {str(ROOT / "scripts/external_packages.py")!r}, *sys.argv[1:]]))\n'
                               '    assert Path(sys.argv[2], "etc/apk/keys/eamonxg.pem").is_file()\n'
                               '    with open("events", "a") as f: f.write("verify\\n")\n')
@@ -424,7 +427,9 @@ class ExternalPackageTests(unittest.TestCase):
                 'CP:=cp -a\nXARGS:=xargs -r\nfile_copy = cp -a $(1) $(2)\n'
                 'include package/Makefile\n'
                 'mkfs_cur_target_dir:=device\nmkfs_packages_add:=native-extra\n'
-                'ROOTFS_ID/linksys_mx4200v1:=test\nROOTFS_ID/linksys_homewrk:=homewrk-test\n'
+                'ROOTFS_ID/linksys_mx4200v1:=test\nROOTFS_ID/linksys_mx4200v2:=test\n'
+                'ROOTFS_ID/linksys_mx4300:=peer\nROOTFS_ID/linksys_homewrk:=homewrk-test\n'
+                'ifeq ($(DEVICE_OVERRIDE),yes)\nROOTFS_ID/linksys_mx4200v1:=homewrk-test\nendif\n'
                 'mkfs_packages_remove = $(if $(filter homewrk-test,$*),luci-app-advanced-reboot luci-i18n-advanced-reboot-zh-cn)\n'
                 + device + '\nFORCE:\n'
                 'ramboot:\n\tmkdir -p ram\n\t$(call apk,ram) add luci\n\t$(call prepare_rootfs,ram)\n'
@@ -460,8 +465,8 @@ class ExternalPackageTests(unittest.TestCase):
             db = common / 'lib/apk/db/installed'
             db.parent.mkdir(parents=True)
             (root / 'homewrk-db').write_text('P:base-files\nV:1\n')
-            db.write_text((root / 'homewrk-db').read_text() + '\n' +
-                          ''.join(f'P:{p}\nV:1\n\n' for p in (app, 'luci-i18n-advanced-reboot-zh-cn')))
+            db.write_text(''.join(f'P:{p}\nV:1\n\n' for p in ('luci-i18n-advanced-reboot-zh-cn', app)) +
+                          (root / 'homewrk-db').read_text())
             for name in advanced:
                 path = common / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -482,6 +487,24 @@ class ExternalPackageTests(unittest.TestCase):
                 self.assertEqual((target_root / 'etc/apk/keys/eamonxg.pem').is_file(), formal)
 
             self.assertEqual(run('target-dir-homewrk-test').returncode, 0)
+            self.assertEqual(run('target-dir-peer').returncode, 0)
+            manifests = root / '.device-manifests'
+            self.assertEqual({path.name for path in manifests.iterdir()},
+                             {name + '.manifest' for name in ('linksys_homewrk', 'linksys_mx4200v1',
+                                                              'linksys_mx4200v2', 'linksys_mx4300')})
+            self.assertEqual((manifests / 'linksys_homewrk.manifest').read_text(),
+                             'base-files - 1\nnative-extra - 2.0~new-r1\n')
+            for board in ('linksys_mx4200v1', 'linksys_mx4200v2', 'linksys_mx4300'):
+                self.assertEqual((manifests / (board + '.manifest')).read_text(),
+                                 'base-files - 1\nluci-app-advanced-reboot - 1\n'
+                                 'luci-i18n-advanced-reboot-zh-cn - 1\nnative-extra - 2.0~new-r1\n')
+            for node in ('device', 'ram', 'root.orig-test', 'files'):
+                self.assertFalse(list((root / node).rglob('*.manifest')))
+            before = self.tree(manifests)
+            result = run('target-dir-homewrk-test', DEVICE_OVERRIDE='yes')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Ambiguous HomeWRK device root', result.stderr)
+            self.assertEqual(self.tree(manifests), before)
             result = run('target-dir-homewrk-test', FAIL_DEL='yes')
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('HomeWRK Advanced Reboot residue', result.stderr)
@@ -496,6 +519,15 @@ class ExternalPackageTests(unittest.TestCase):
             result = run('target-dir-homewrk-test')
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('HomeWRK Advanced Reboot menu route', result.stderr)
+            orphan.with_name('renamed.json').unlink()
+            original = db.read_text()
+            for broken in ('P:duplicate\nV:1\n\nP:duplicate\nV:2\n\n', 'P:versionless\n\n'):
+                db.write_text(broken + original)
+                result = run('target-dir-test')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Invalid package identity in installed APK database', result.stderr)
+                self.assertEqual(self.tree(manifests), before)
+            db.write_text(original)
             result = run('target-dir-unknown')
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('Unknown Advanced Reboot device scope', result.stderr)
@@ -757,6 +789,7 @@ class ExternalPackageTests(unittest.TestCase):
                 if isinstance(rows, dict):
                     rows = rows['packages']
                 installed = {row['name']: row['version'] for row in rows}
+                self.assertEqual(module.installed_packages(target, strict=True), installed)
                 world = (target / 'etc/apk/world').read_text().splitlines()
                 for row in record['packages']:
                     self.assertEqual(installed[row['name']], row['version'])

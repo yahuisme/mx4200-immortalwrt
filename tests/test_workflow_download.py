@@ -42,7 +42,13 @@ make() {
             [ "$(umask)" = "$EXPECTED_UMASK" ] || return 96
             if [ "$EXPECTED_UMASK" = 0022 ]; then [ -f "$DK_OPENWRT/tar-umask" ] || return 95; fi
             printf 'download\n' >> "$LOG"
-            [ "$FAIL_DOWNLOAD" = false ] || return 19
+            if [ "$FAIL_DOWNLOAD" = true ]; then return 19; fi
+            if [ -f dl/bad.tar ]; then
+                rm dl/bad.tar
+                printf 'Hash of the local file bad.tar does not match (file: deadbeef, requested: abcdef00) - deleting download.\n' >&2
+                return 19
+            fi
+            [ "$FAIL_DOWNLOAD" != retry ] || return 23
             mkdir -p build_dir/host staging_dir/host/bin dl
             touch build_dir/host/download-stamp
             printf 'downloaded\n' > dl/fixture.tar;;
@@ -76,15 +82,20 @@ class DownloadWorkflowTests(unittest.TestCase):
         self.assertFalse(download.get('continue-on-error', False))
         self.assertIn('docker_exec DK bash -e -c', download['run'])
 
-    def replay(self, tc, tb, failure=False):
+    def replay(self, tc, tb, failure=False, *, restored='', corrupt=False, retry_failure=False):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / '.config').write_text('CONFIG_CCACHE=y\n')
+            (root / 'dl').mkdir()
+            (root / 'dl/good.tar').write_bytes(b'keep the other cached download')
+            if corrupt:
+                (root / 'dl/bad.tar').write_bytes(b'wrong cached bytes')
             values = {'steps.tb_repair.outputs.save': 'true', 'steps.tc_restore.outputs.hit': tc, 'steps.tb_restore.outputs.hit': tb,
+                      'steps.dl_restore.outputs.matched-key': restored,
                       'steps.inputs.outputs.key': 'tc-fixture', 'steps.tb_inputs.outputs.key': 'tb-fixture'}
             env = dict(os.environ, DK_OPENWRT=tmp, TC=tc, TB=tb, LOG=str(root / 'calls'),
                        GITHUB_OUTPUT=str(root / 'output'),
-                       FAIL_DOWNLOAD=str(failure).lower(), EXPECTED_UMASK='0022')
+                       FAIL_DOWNLOAD='retry' if retry_failure else str(failure).lower(), EXPECTED_UMASK='0022')
             executed = []
             status = 0
             for item in STEPS[STEPS.index(step('Extract toolchain cache')):STEPS.index(step('Compile firmware')) + 1]:
@@ -103,7 +114,9 @@ class DownloadWorkflowTests(unittest.TestCase):
                                         text=True, capture_output=True)
                 status = result.returncode
                 self.assertNotIn('command not found', result.stderr)
-            return status, executed, (root / 'calls').read_text().splitlines()
+            self.assertEqual((root / 'dl/good.tar').read_bytes(), b'keep the other cached download')
+            output = root / 'output'
+            return status, executed, (root / 'calls').read_text().splitlines(), output.read_text() if output.exists() else ''
 
     def test_tc_tb_cold_restore_download_compile_lifecycle(self):
         for tc, tb, expected in (
@@ -112,17 +125,33 @@ class DownloadWorkflowTests(unittest.TestCase):
             ('false', 'false', ['restore-tc', 'restore-tb', 'download', 'bootstrap', 'snapshot', 'world']),
         ):
             with self.subTest(tc=tc, tb=tb):
-                status, _, calls = self.replay(tc, tb)
+                status, _, calls, _ = self.replay(tc, tb)
                 self.assertEqual(status, 0, calls)
                 self.assertEqual(calls, expected)
 
     def test_download_failure_stops_compile_in_all_cache_states(self):
         for tc, tb in (('true', ''), ('false', 'true'), ('false', 'false')):
             with self.subTest(tc=tc, tb=tb):
-                status, executed, calls = self.replay(tc, tb, failure=True)
+                status, executed, calls, _ = self.replay(tc, tb, failure=True)
                 self.assertNotEqual(status, 0)
                 self.assertNotIn('Compile firmware', executed)
                 self.assertEqual(calls[-1], 'download')
+
+    def test_only_a_restored_local_hash_mismatch_retries_once(self):
+        key = 'dl-v1-mx4200-arm64.fixture'
+        for restored, corrupt, failure, retry_failure, count, successful, output in (
+                (key, True, False, False, 2, True, 'matched-key=\n'),
+                (key, True, False, True, 2, False, ''),
+                ('', True, False, False, 1, False, ''),
+                (key, False, True, False, 1, False, ''),
+                (key, False, False, False, 1, True, f'matched-key={key}\n')):
+            with self.subTest(restored=restored, corrupt=corrupt, failure=failure, retry_failure=retry_failure):
+                status, steps, calls, actual = self.replay('true', '', failure, restored=restored,
+                                                            corrupt=corrupt, retry_failure=retry_failure)
+                self.assertEqual(calls.count('download'), count, calls)
+                self.assertEqual(status == 0, successful, calls)
+                self.assertEqual('Compile firmware' in steps, successful)
+                self.assertEqual(actual, output)
 
     def test_download_preserves_profile_config_and_cache_key_inputs(self):
         def module(name):
@@ -157,9 +186,12 @@ class DownloadWorkflowTests(unittest.TestCase):
             before = keys()
             protected = {p.relative_to(root): p.read_bytes() for p in root.rglob('*')
                          if p.is_file() and '.git' not in p.parts}
-            env = dict(os.environ, DK_OPENWRT=tmp, LOG=str(root / 'calls'), FAIL_DOWNLOAD='false', EXPECTED_UMASK='0022')
-            result = subprocess.run(['bash', '-eo', 'pipefail', '-c', PREFIX + step('Download sources')['run']],
-                                    cwd=root, env=env, text=True, capture_output=True)
+            env = dict(os.environ, DK_OPENWRT=tmp, LOG=str(root / 'calls'), FAIL_DOWNLOAD='false',
+                       EXPECTED_UMASK='0022', GITHUB_OUTPUT=str(root / 'output'))
+            item = step('Download sources')
+            values = {'steps.dl_restore.outputs.matched-key': ''}
+            result = subprocess.run(['bash', '-e', '-c', PREFIX + item['run']],
+                                    cwd=root, env=dict(env, **render_env(item, values)), text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(before, keys())
             self.assertEqual(protected, {name: (root / name).read_bytes() for name in protected})
