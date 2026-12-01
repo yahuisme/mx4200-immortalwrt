@@ -23,7 +23,7 @@ REF_ENDPOINT = 'repos/fixture/repo/git/ref/tags/'
 MAIN = ['api', 'repos/fixture/repo/git/ref/heads/main', '--jq', '.object.sha']
 LIST_RELEASES = ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_page=100']
 STUB = r'''#!/usr/bin/env python3
-import hashlib, json, os, sys
+import hashlib, json, os, subprocess, sys
 from pathlib import Path
 from urllib.parse import unquote
 root = Path(os.environ['STUB_ROOT']); a = sys.argv[1:]; mode = os.environ.get('CASE', 'fresh')
@@ -38,6 +38,13 @@ def ref_response(status, data):
     if a[2:]:
         print(f'HTTP/2.0 {status}\nContent-Type: application/json\r\n\r\n', end='')
     print(json.dumps(data))
+
+def remote_tag_sha(tag):
+    result = subprocess.run([os.environ['FIXTURE_GIT'], '--git-dir', 'remote.git',
+                             'rev-parse', '--verify', '--quiet', 'refs/tags/' + tag],
+                            capture_output=True, text=True)
+    assert result.returncode in (0, 1), result.stderr
+    return result.stdout.strip()
 
 assert os.environ['GH_TOKEN'] == 'fixture-release-token'
 with (root/'calls').open('a') as stream: stream.write(json.dumps(a)+'\n')
@@ -70,7 +77,8 @@ if a[:2] == ['release', 'create']:
     (root/(a[2] + '.json')).write_text(json.dumps(assets))
     group = 'mx4300-homewrk' if second else 'mx4200'
     assert '--draft' in a and '--verify-tag' in a
-    assert (root/f'ref-{a[2]}').exists() or mode not in ('absent-tags', 'ref-create-race')
+    if mode in ('absent-tags', 'one-absent-tag', 'ref-create-race'):
+        assert remote_tag_sha(a[2]) == os.environ['GITHUB_SHA']
     print(draft_url(group))
     sys.exit(19 if mode == 'create-error' or (second and mode == 'second-create-error') else 0)
 new_ids = {str(id): group for group, id in release_ids.items()}
@@ -111,16 +119,9 @@ if a[:3] == ['api', '--method', 'PATCH']:
     (root/f'public-{group}').touch()
     sys.exit(0)
 if a[:4] == ['api', '--method', 'POST', 'repos/fixture/repo/git/refs']:
-    assert a[4] == '-f' and a[5].startswith('ref=refs/tags/')
-    assert a[6:] == ['-f', 'sha=' + os.environ['GITHUB_SHA'], '--silent']
-    tag = a[5].removeprefix('ref=refs/tags/')
-    assert tag in tags.values() and mode in ('absent-tags', 'ref-create-race')
-    ref = root/f'ref-{tag}'
-    assert not ref.exists()
-    race = mode == 'ref-create-race' and tag == tags['mx4300-homewrk']
-    ref.write_text('b' * 40 if race else os.environ['GITHUB_SHA'])
-    if race: print('gh: Reference already exists (HTTP 422)', file=sys.stderr)
-    sys.exit(int(race))
+    # Job 142565029817: new-ref POST failed after both exact GETs returned 404.
+    print('unexpected end of JSON input', file=sys.stderr)
+    sys.exit(1)
 if a[0] == 'api' and '/git/ref/tags/' in a[1]:
     if a[2:] == ['--jq', '.object.sha']:
         tag = a[1].split('/git/ref/tags/')[1]
@@ -130,8 +131,8 @@ if a[0] == 'api' and '/git/ref/tags/' in a[1]:
     tag = a[1].split('/git/ref/tags/')[1]
     assert a[2:] in ([], ['--include'])
     if mode in ('tag-ref','tag-ref-error'): sys.exit(29)
-    if a[2:] and mode in ('ref-policy-error', 'ref-malformed', 'absent-tags', 'ref-create-race'):
-        status = {'ref-policy-error': '403 Forbidden', 'ref-malformed': '200 OK'}.get(mode, '404 Not Found')
+    if a[2:] and mode in ('ref-policy-error', 'ref-malformed'):
+        status = {'ref-policy-error': '403 Forbidden', 'ref-malformed': '200 OK'}[mode]
         ref_response(status, None if mode == 'ref-malformed' else {'message': 'Not Found'})
         sys.exit(int(mode != 'ref-malformed'))
     annotated = mode in ('annotated', 'wrong-annotated-peer')
@@ -142,9 +143,14 @@ if a[0] == 'api' and '/git/ref/tags/' in a[1]:
         sha = ('c' if mode == 'annotated' or tag.startswith('MX4300') else 'd') * 40
     elif mismatch:
         sha = 'b' * 40
+    elif mode in ('absent-tags', 'one-absent-tag', 'ref-create-race'):
+        sha = remote_tag_sha(tag)
+        if not sha:
+            ref_response('404 Not Found', {'message': 'Not Found'})
+            print('gh: Not Found (HTTP 404)', file=sys.stderr)
+            sys.exit(1)
     else:
-        ref = root/f'ref-{tag}'
-        sha = ref.read_text() if ref.exists() else os.environ['GITHUB_SHA']
+        sha = os.environ['GITHUB_SHA']
     ref_response('200 OK', dict(ref='refs/tags/' + tag, object=dict(type='tag' if annotated else 'commit', sha=sha)))
     sys.exit(0)
 if a[0] == 'api' and '/git/tags/' in a[1]:
@@ -226,11 +232,18 @@ if a[:2] == ['release','delete']:
 raise SystemExit('unexpected gh invocation: '+repr(a))
 '''
 GIT_STUB = r'''#!/usr/bin/env python3
-import json, os, sys
+import json, os, subprocess, sys
 from pathlib import Path
 with (Path(os.environ['STUB_ROOT'])/'calls').open('a') as stream:
     stream.write(json.dumps(['git', *sys.argv[1:]])+'\n')
 assert sys.argv[1] == 'push'
+if '--atomic' in sys.argv:
+    git = os.environ['FIXTURE_GIT']
+    if os.environ['CASE'] == 'ref-create-race':
+        tag = json.loads(os.environ['FIXTURE_TAGS'])['mx4300-homewrk']
+        subprocess.run([git, '--git-dir', 'remote.git', 'update-ref', 'refs/tags/' + tag,
+                        os.environ['FIXTURE_COMPETING_SHA']], check=True)
+    os.execv(git, [git, *sys.argv[1:]])
 sys.exit(27 if os.environ['CASE'] == 'lease-refused' and 'refs/tags/MX4200-' in sys.argv[-1] else 0)
 '''
 
@@ -256,7 +269,8 @@ def paired_deletes(*pairs):
 def is_delete(call):
     # Include unsafe release-by-tag and Git-ref deletion in negative assertions.
     return (call[:2] == ['release', 'delete'] or call[:3] == ['api', '--method', 'DELETE']
-            or call[:2] == ['git', 'push'])
+            or (call[:2] == ['git', 'push'] and ('--delete' in call or '-d' in call
+                or any(arg.startswith(':') for arg in call[2:]))))
 
 
 def publishes(call):
@@ -333,15 +347,15 @@ def staged_fixture(base):
     return [rows]
 
 
-def replay(base, pages, mode='fresh'):
+def replay(base, pages, mode='fresh', *, sha='a'*40, git_env=None):
     for name, stub in [('gh', STUB), ('git', GIT_STUB)]:
         (base/name).write_text(stub); (base/name).chmod(0o755)
     (base/'rows').write_text(json.dumps(pages))
     result = subprocess.run(['bash','-e','-c',step('Publish firmware and prune releases')['run']],
         cwd=base, env=dict(os.environ, PATH=str(base)+':'+os.environ['PATH'], STUB_ROOT=str(base),
-                          CASE=mode, GITHUB_SHA='a'*40, GITHUB_REPOSITORY='fixture/repo', GH_TOKEN='fixture-release-token',
+                          CASE=mode, GITHUB_SHA=sha, GITHUB_REPOSITORY='fixture/repo', GH_TOKEN='fixture-release-token',
                           FIXTURE_RELEASE_IDS=json.dumps(RELEASE_IDS), FIXTURE_OLD_MX4200=OLD_MX4200,
-                          FIXTURE_TAGS=json.dumps({g: d + TAG_SUFFIX for g, d in GROUPS.items()})),
+                          FIXTURE_TAGS=json.dumps({g: d + TAG_SUFFIX for g, d in GROUPS.items()}), **(git_env or {})),
         text=True, capture_output=True)
     calls = [json.loads(line) for line in (base/'calls').read_text().splitlines()]
     return result, calls
@@ -360,24 +374,53 @@ class DualPublicationTests(unittest.TestCase):
                 self.assertFalse(any(a[:2] == ['release', 'create'] or is_delete(a) for a in calls), calls)
 
     def test_absent_refs_are_created_before_drafts_and_conflict_never_moves_ref(self):
-        for mode in ('absent-tags', 'ref-create-race', 'ref-policy-error', 'ref-malformed'):
+        git = shutil.which('git')
+        if git is None:
+            self.fail('Git is required for the tag-creation regression')
+        for mode in ('absent-tags', 'one-absent-tag', 'ref-create-race', 'ref-policy-error', 'ref-malformed'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
-                result, calls = replay(base, staged_fixture(base), mode)
-                posts = [a for a in calls if a[:3] == ['api', '--method', 'POST']]
+                pages = staged_fixture(base)
+                def run_git(*args: str) -> str:
+                    return subprocess.check_output([git, *args], cwd=base, text=True).strip()
+                run_git('init', '-q', '-b', 'main')
+                run_git('init', '-q', '--bare', 'remote.git')
+                for message in ('competing', 'build'):
+                    run_git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
+                            'commit', '--allow-empty', '-qm', message)
+                run_git('remote', 'add', 'origin', str(base/'remote.git'))
+                run_git('push', '-q', 'origin', 'HEAD:refs/heads/main')
+                sha, competing = run_git('rev-parse', 'HEAD'), run_git('rev-parse', 'HEAD^')
+                refs = [f'refs/tags/{device}{TAG_SUFFIX}' for device in GROUPS.values()]
+                if mode == 'one-absent-tag':
+                    run_git('--git-dir', 'remote.git', 'update-ref', refs[0], sha)
+                result, calls = replay(base, pages, mode, sha=sha, git_env={
+                    'FIXTURE_GIT': git, 'FIXTURE_COMPETING_SHA': competing,
+                })
+                published = mode in ('absent-tags', 'one-absent-tag')
+                self.assertEqual(result.returncode == 0, published, result.stderr)
+                self.assertFalse(any(a[:3] == ['api', '--method', 'POST'] for a in calls), calls)
+                pushes = [a for a in calls if a[:2] == ['git', 'push'] and '--atomic' in a]
                 creates = [a for a in calls if a[:2] == ['release', 'create']]
-                self.assertEqual(result.returncode == 0, mode == 'absent-tags', result.stderr)
-                if mode in ('absent-tags', 'ref-create-race'):
-                    self.assertEqual(len(posts), 2)
-                    self.assertEqual((base / f'ref-MX4300{TAG_SUFFIX}').read_text(),
-                                     ('b' if mode == 'ref-create-race' else 'a') * 40)
+                remote_tags = run_git('--git-dir', 'remote.git', 'for-each-ref',
+                                      '--format=%(refname) %(objectname)', 'refs/tags/').splitlines()
+                if published or mode == 'ref-create-race':
+                    missing = refs[1:] if mode == 'one-absent-tag' else refs
+                    self.assertEqual(pushes, [['git', 'push', '--atomic', '--no-follow-tags',
+                                              *(f'--force-with-lease={ref}:' for ref in missing),
+                                              'origin', *(f'{sha}:{ref}' for ref in missing)]])
+                    self.assertEqual(calls[calls.index(pushes[0]) - 1], MAIN)
                 else:
-                    self.assertFalse(posts)
+                    self.assertFalse(pushes)
                     self.assertIn('exact release tag ref', result.stderr)
-                if mode == 'absent-tags':
-                    self.assertLess(calls.index(posts[-1]), calls.index(creates[0]))
+                if published:
+                    self.assertEqual(remote_tags, [f'{ref} {sha}' for ref in refs])
+                    self.assertLess(calls.index(pushes[0]), calls.index(creates[0]))
                     self.assertEqual(len(list(filter(publishes, calls))), 2)
                 else:
+                    self.assertEqual(remote_tags, [f'{refs[1]} {competing}'] if mode == 'ref-create-race' else [])
+                    if mode == 'ref-create-race':
+                        self.assertIn('stale info', result.stderr)
                     self.assertFalse(creates or any(publishes(a) or is_delete(a) for a in calls))
 
     def test_wrong_or_replaced_draft_blocks_publication_of_both_groups(self):
