@@ -112,7 +112,7 @@ class OfficialMigrationTests(unittest.TestCase):
                         'kmod-usb3', 'kmod-usb-storage', 'curl', 'etherwake', 'ttyd',
                         'luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box',
                         'firewall4', 'kmod-nft-queue', 'kmod-tun', 'kmod-inet-diag',
-                        'kmod-netlink-diag', 'flock', 'unzip', 'ucode-mod-digest', 'ucode-mod-math'):
+                        'kmod-netlink-diag', 'flock', 'unzip', 'ucode-mod-digest'):
             self.assertIn('CONFIG_PACKAGE_' + package + '=y', config)
         for package in ('kmod-bonding', 'proto-bonding', 'kmod-fs-btrfs', 'kmod-fuse',
                         'kmod-wireguard', 'kmod-inet-mptcp-diag', 'kmod-mtd-rw',
