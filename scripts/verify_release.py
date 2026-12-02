@@ -91,17 +91,25 @@ def verify_tag(tag, repository, workflow_sha, allow_missing=False):
             'gh', 'api', f'repos/{repository}/git/tags/{sha}'])).get('object')
 
 
-def verify(tag, inventory, group, *, draft_id=None, expected_id=None):
+def verify(tag, inventory, group, *, draft_url=None, expected_id=None):
     expected = expected_assets(inventory, group, tag)
     workflow_sha = expected_commit()
     repository = os.environ['GITHUB_REPOSITORY']
-    draft = draft_id is not None
-    selector = str(draft_id) if draft else f'tags/{quote(tag, safe="")}'
-    release = json.loads(subprocess.check_output(['gh', 'api', f'repos/{repository}/releases/{selector}']))
+    draft = draft_url is not None
+    slug = tag
+    if draft:
+        prefix = f'https://github.com/{repository}/releases/tag/'
+        if not draft_url.startswith(prefix):
+            raise ValueError('Unexpected uploaded draft URL: ' + tag)
+        slug = draft_url[len(prefix):]
+        if slug != tag and not re.fullmatch(r'untagged-[0-9a-f]+', slug):
+            raise ValueError('Unexpected uploaded draft URL: ' + tag)
+    release = json.loads(subprocess.check_output([
+        'gh', 'api', f'repos/{repository}/releases/tags/{quote(slug, safe="")}']))
     release_id = release.get('id')
     if (release.get('tag_name') != tag or release.get('name') != tag
             or type(release_id) is not int or release_id <= 0
-            or (draft and release_id != draft_id)
+            or (draft and release.get('html_url') != draft_url)
             or (expected_id is not None and release_id != expected_id)
             or release.get('draft') is not draft or release.get('prerelease') is not False):
         raise ValueError('Unexpected release identity/state: ' + tag)
@@ -154,12 +162,12 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--group', required=True)
     identities = parser.add_mutually_exclusive_group()
-    identities.add_argument('--draft-id', type=int)
+    identities.add_argument('--draft-url')
     identities.add_argument('--expected-id', type=int)
     parser.add_argument('tag')
     parser.add_argument('inventory')
     args = parser.parse_args()
-    print(verify(args.tag, args.inventory, args.group, draft_id=args.draft_id, expected_id=args.expected_id))
+    print(verify(args.tag, args.inventory, args.group, draft_url=args.draft_url, expected_id=args.expected_id))
 
 
 if __name__ == '__main__':

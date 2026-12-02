@@ -57,9 +57,9 @@ class CachePublicationIntegrationTests(unittest.TestCase):
             gh = GH.replace("if a == ['api', '--paginate'", r"""if a[:2] == ['api', 'repos/fixture/repo/git/ref/heads/main']:
     p.write_text(json.dumps(s)); print(os.environ['GITHUB_SHA']); sys.exit(0)
 elif a[0] == 'api' and '/releases/tags/' in a[1]:
-    tag = a[1].split('/releases/tags/')[1]
-    row = next(row for row in s['release_rows'] if row['tag_name'] == tag)
-    assert row['draft'] is False
+    slug = a[1].rsplit('/', 1)[1]
+    row = next(row for row in s['release_rows'] if (
+        row['html_url'].rsplit('/', 1)[1] if row['draft'] else row['tag_name']) == slug)
     p.write_text(json.dumps(s)); print(json.dumps(row)); sys.exit(0)
 elif a[:3] == ['api', '--method', 'PATCH']:
     row = next(row for row in s['release_rows'] if row['id'] == int(a[3].rsplit('/', 1)[1]))
@@ -232,6 +232,7 @@ export -f make docker_exec docker sudo python3 git official_download
                             self.assertFalse(copy.exists())
                             self.assertTrue(authoritative.exists())
                         else:
+                            self.assertTrue(copy.is_file(), '\n'.join(logs))
                             self.assertEqual(json.loads(copy.read_bytes()), official_record())
                             self.assertEqual(copy.read_bytes(), authoritative.read_bytes())
                 outcome = 'success' if rc == 0 else 'failure'

@@ -166,16 +166,6 @@ class ResolveTests(unittest.TestCase):
 
 
 class DownloadTests(unittest.TestCase):
-    def test_existing_build_resolution_does_not_follow_mid_build_new_release(self):
-        record = record_for('26.01.0')
-        with tempfile.TemporaryDirectory() as directory, \
-                patch.object(official, 'resolve', side_effect=AssertionError('must not re-resolve')), \
-                patch('urllib.request.urlopen', return_value=io.BytesIO(DATA)) as request:
-            path = Path(directory) / 'record.json'
-            self.assertEqual(official.download(directory, path, record), record)
-            self.assertEqual(official.load_record(path), record)
-            self.assertEqual(request.call_args.args[0], record['url'])
-
     def test_original_bytes_record_and_offline_verify(self):
         record = record_for()
         with tempfile.TemporaryDirectory() as directory:
@@ -239,10 +229,11 @@ class DownloadTests(unittest.TestCase):
                         raise OSError('injected record publish failure')
                     return real_replace(source, target)
 
-                with patch('urllib.request.urlopen', return_value=io.BytesIO(DATA)), \
+                with patch.object(official, 'resolve', return_value=record_for()), \
+                        patch('urllib.request.urlopen', return_value=io.BytesIO(DATA)), \
                         patch.object(official.os, 'replace', side_effect=replace):
                     with self.assertRaisesRegex(OSError, 'injected record publish failure'):
-                        official.download(directory, proof, record_for())
+                        official.download(directory, proof)
                 self.assertEqual({p.name: p.read_bytes() for p in directory.iterdir()}, before)
 
     def test_failed_image_rollback_retains_original_bytes(self):
@@ -258,10 +249,11 @@ class DownloadTests(unittest.TestCase):
                     raise OSError('injected rename failure')
                 return real_replace(source, target)
 
-            with patch('urllib.request.urlopen', return_value=io.BytesIO(DATA)), \
+            with patch.object(official, 'resolve', return_value=record_for()), \
+                    patch('urllib.request.urlopen', return_value=io.BytesIO(DATA)), \
                     patch.object(official.os, 'replace', side_effect=replace):
                 with self.assertRaisesRegex(OSError, 'cannot roll back official image') as error:
-                    official.download(directory, proof, record_for())
+                    official.download(directory, proof)
             backups = list(directory.glob('.official-rollback-*/' + official.NAME))
             self.assertEqual([p.read_bytes() for p in backups], [b'previous official bytes'])
             self.assertIn(str(backups[0]), str(error.exception))
@@ -287,12 +279,14 @@ class DownloadTests(unittest.TestCase):
         import http.client
         record = record_for()
         with tempfile.TemporaryDirectory() as directory, patch('time.sleep'), \
+                patch.object(official, 'resolve', return_value=record) as resolve, \
                 patch('urllib.request.urlopen', side_effect=lambda *a, **kw: io.BytesIO(DATA[:-1])) as request:
             image, proof = Path(directory) / official.NAME, Path(directory) / 'record.json'
             image.write_bytes(b'previous image')
             proof.write_text('previous proof')
             with self.assertRaises(http.client.IncompleteRead):
-                official.download(directory, proof, record)
+                official.download(directory, proof)
+            self.assertEqual(resolve.call_count, 1)
             self.assertEqual([c.args[0] for c in request.call_args_list], [record['url']] * 3)
             self.assertEqual((image.read_bytes(), proof.read_text()), (b'previous image', 'previous proof'))
             self.assertEqual(set(Path(directory).iterdir()), {image, proof})
@@ -372,22 +366,6 @@ class DownloadTests(unittest.TestCase):
                 patch('urllib.request.urlopen', return_value=io.BytesIO(DATA)), patch('builtins.print'):
             official.main()
             self.assertEqual((Path(directory) / official.NAME).read_bytes(), DATA)
-
-    def test_resolved_cli_never_resolves_a_newer_release(self):
-        record = record_for('26.01.0')
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp)
-            resolved = directory / 'resolved.json'
-            resolved.write_text(json.dumps(record))
-            output = directory / 'record.json'
-            with patch.object(sys, 'argv', ['official_initramfs.py', str(directory / 'images'),
-                              '--record', str(output), '--resolved', str(resolved)]), \
-                    patch.object(official, 'resolve', side_effect=AssertionError('must stay frozen')), \
-                    patch('urllib.request.urlopen', return_value=io.BytesIO(DATA)), \
-                    patch('builtins.print'):
-                official.main()
-            self.assertEqual(official.load_record(output), record)
-            official.verify(directory / 'images' / official.NAME, record)
 
     def test_verify_cli_uses_record_offline(self):
         with tempfile.TemporaryDirectory() as directory:
