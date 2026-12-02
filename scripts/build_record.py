@@ -15,14 +15,16 @@ try:
     from .build_profile import load
     from .firmware_images import collect as collect_images
     from .external_packages import (ADVANCED_REBOOT_PACKAGES, ARCH, DEVICE_MANIFESTS,
-                                    FORMAL_BOARDS, PACKAGE_ROW, REPOSITORIES)
+                                    FORMAL_BOARDS, PACKAGE_ROW, PROXY_KERNEL_PACKAGES,
+                                    PROXY_PACKAGE_NAMES, REPOSITORIES)
 except ImportError:
     # Also support direct execution and importlib file-based test loaders.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from build_profile import load
     from firmware_images import collect as collect_images
     from external_packages import (ADVANCED_REBOOT_PACKAGES, ARCH, DEVICE_MANIFESTS,
-                                   FORMAL_BOARDS, PACKAGE_ROW, REPOSITORIES)
+                                   FORMAL_BOARDS, PACKAGE_ROW, PROXY_KERNEL_PACKAGES,
+                                   PROXY_PACKAGE_NAMES, REPOSITORIES)
 
 
 def validate_external(record):
@@ -70,7 +72,7 @@ def validate_external(record):
     return record
 
 
-def validate_device_manifest(data, board):
+def validate_device_manifest(data, board, external):
     rows = [PACKAGE_ROW.fullmatch(line) for line in data.decode('ascii').split('\n')[:-1]]
     if not data.endswith(b'\n') or not rows or not all(rows):
         raise ValueError('expected nonempty APK name/version rows')
@@ -81,6 +83,12 @@ def validate_device_manifest(data, board):
     expected = set() if board == 'linksys_homewrk' else ADVANCED_REBOOT_PACKAGES
     if actual != expected:
         raise ValueError('unexpected Advanced Reboot package inventory for this board')
+    installed = {row[1]: row[2] for row in rows if row is not None}
+    if 'sing-box' in installed or not PROXY_KERNEL_PACKAGES <= installed.keys():
+        raise ValueError('unexpected proxy core or missing proxy kernel packages')
+    if external is not None and any(installed.get(row['name']) != row['version'] for row in external['packages']
+                                    if row['name'] in PROXY_PACKAGE_NAMES):
+        raise ValueError('proxy package does not match signed APK provenance')
 
 
 def collect(source, destination, *, require_device_manifests=False):
@@ -166,19 +174,8 @@ def collect(source, destination, *, require_device_manifests=False):
         external = validate_external(json.loads(provenance.read_text()))
     except (OSError, ValueError) as exc:
         errors.append('External package provenance invalid: ' + str(exc))
-    custom = []
-    custom_log = source / '.custom-revisions.tsv'
-    copy(custom_log, 'custom-revisions.tsv')
-    try:
-        rows = [line.split('\t') for line in custom_log.read_text().splitlines()]
-        if (len(rows) != 1 or len(rows[0]) != 3 or rows[0][0] != 'yahuisme/packages'
-                or rows[0][1] != 'https://github.com/yahuisme/packages.git'
-                or not re.fullmatch(r'[0-9a-f]{40}', rows[0][2])):
-            raise ValueError('Expected exact packages source identity')
-        custom = [dict(name='custom/' + name, url=url, sha=sha) for name, url, sha in rows]
-    except (OSError, ValueError) as exc:
-        errors.append('Custom package provenance invalid: ' + str(exc))
-    revisions.extend(custom)
+    if (source / '.custom-revisions.tsv').exists() or (source / '.custom-revisions.tsv').is_symlink():
+        errors.append('Unexpected custom package provenance; proxy packages must use signed official APKs')
     write('revisions.json', json.dumps(revisions, indent=2) + '\n')
 
     targets = source / 'bin/targets'
@@ -220,7 +217,7 @@ def collect(source, destination, *, require_device_manifests=False):
                                 continue
                             raise ValueError('expected a regular, non-symlink file')
                         data = path.read_bytes()
-                        validate_device_manifest(data, board)
+                        validate_device_manifest(data, board, external)
                         archived = Path('device-manifests') / path.name
                         (destination / archived).parent.mkdir(parents=True, exist_ok=True)
                         (destination / archived).write_bytes(data)
@@ -254,7 +251,7 @@ def collect(source, destination, *, require_device_manifests=False):
         pass  # The missing/copy diagnostic was recorded above.
     record = dict(version=1, recipe=recipe, source=next((r for r in revisions if r['name'] == 'source'), None),
                   feeds=[r for r in revisions if r['name'].startswith('feed/')],
-                  custom_sources=custom, external_packages=external,
+                  custom_sources=[], external_packages=external,
                   builder=builder, config=config, images=entries, package_manifests=manifests_record)
     if profile:
         record.update(system=profile['system'], device=profile['device'], target=profile['target'])

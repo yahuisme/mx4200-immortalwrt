@@ -7,6 +7,12 @@ from scripts.check_defaults import check
 
 
 class DefaultPackageTests(unittest.TestCase):
+    def test_official_homeproxy_tiny_and_tun_are_required(self):
+        recipe = (Path(__file__).resolve().parents[1] / 'user/default/config.diff').read_text()
+        for package in ('luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box-tiny', 'sing-box'):
+            self.assertEqual(re.findall(rf'(?m)^CONFIG_PACKAGE_{package}=(.*)$', recipe), ['n'])
+        self.assertEqual(re.findall(r'(?m)^CONFIG_PACKAGE_kmod-tun=(.*)$', recipe), ['y'])
+
     def test_missing_and_disabled_defaults_fail(self):
         for value in ('', 'CONFIG_PACKAGE_kmod-hci-uart=n\n', '# CONFIG_PACKAGE_kmod-hci-uart is not set\n'):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'kmod-hci-uart'):
@@ -112,8 +118,8 @@ class DefaultPackageTests(unittest.TestCase):
             (build / 'tmp/.packageinfo').write_text('')
             config = 'CONFIG_MODULE_DEFAULT_driver=y\nCONFIG_PACKAGE_driver=m\n' + requested
             for fault in ('', 'missing-app', 'missing-curl', 'excluded-module', 'missing-v2',
-                          'missing-rootfs', 'missing-homeproxy', 'missing-core', 'missing-translation',
-                          'missing-cpu-ui'):
+                          'missing-rootfs', 'local-homeproxy', 'local-tiny', 'local-translation',
+                          'missing-cpu-ui', 'missing-tun', 'full-core'):
                 broken = config
                 if fault == 'missing-app':
                     broken = broken.replace('CONFIG_PACKAGE_luci-app-ttyd=y', '')
@@ -124,13 +130,17 @@ class DefaultPackageTests(unittest.TestCase):
                         ('missing-curl', 'PACKAGE_curl'),
                         ('missing-v2', 'TARGET_DEVICE_qualcommax_ipq807x_DEVICE_linksys_mx4200v2'),
                         ('missing-rootfs', 'TARGET_PER_DEVICE_ROOTFS'),
-                        ('missing-homeproxy', 'PACKAGE_luci-app-homeproxy'),
                         ('missing-cpu-ui', 'PACKAGE_luci-app-cpufreq'),
-                        ('missing-core', 'PACKAGE_sing-box'),
-                        ('missing-translation', 'PACKAGE_luci-i18n-homeproxy-zh-cn')):
+                        ('missing-tun', 'PACKAGE_kmod-tun')):
                     if fault == name:
                         broken = broken.replace(f'CONFIG_{symbol}=y', '')
                         self.assertNotEqual(broken, config)
+                local = {'full-core': 'sing-box', 'local-tiny': 'sing-box-tiny',
+                         'local-homeproxy': 'luci-app-homeproxy', 'local-translation': 'luci-i18n-homeproxy-zh-cn'}
+                if fault in local:
+                    symbol = f'CONFIG_PACKAGE_{local[fault]}'
+                    broken = broken.replace(f'{symbol}=n', f'{symbol}=y')
+                    self.assertNotEqual(broken, config)
                 (build / '.config').write_text(broken)
                 result = subprocess.run(['bash', '-ec', command], cwd=build,
                                         env=dict(os.environ, DK_PROFILE=str(root / 'user/default')),

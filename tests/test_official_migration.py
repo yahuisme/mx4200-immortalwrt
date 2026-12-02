@@ -16,8 +16,11 @@ class OfficialMigrationTests(unittest.TestCase):
         # Snapshot uses in-kernel EDMA; do not explicitly select the retired NSS driver.
         self.assertNotRegex('\n'.join(config), r'(?m)^CONFIG_PACKAGE_kmod-qca-nss-.*=[ym]$')
 
-    def test_signed_apk_package_selection_is_theme_only(self):
-        self.assertEqual(set(REPOSITORIES), {'eamonxg'})
+    def test_signed_apk_package_selection(self):
+        self.assertEqual(set(REPOSITORIES), {'eamonxg', 'immortalwrt_luci', 'immortalwrt_packages'})
+        self.assertEqual(REPOSITORIES['immortalwrt_luci']['packages'],
+                         ['luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn'])
+        self.assertEqual(REPOSITORIES['immortalwrt_packages']['packages'], ['sing-box-tiny'])
         self.assertEqual(REPOSITORIES['eamonxg']['packages'], [
             'luci-theme-aurora', 'luci-app-aurora-config', 'luci-i18n-aurora-config-zh-cn',
         ])
@@ -78,13 +81,15 @@ class OfficialMigrationTests(unittest.TestCase):
             'luci', 'autocore', 'luci-app-advanced-reboot',
             'luci-app-cpufreq', 'luci-i18n-cpufreq-zh-cn',
             'luci-app-ttyd', 'luci-app-wol', 'curl',
-            'luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box',
-            'kmod-nft-tproxy',
+            'openwrt-keyring', 'ucode-mod-digest',
+            'kmod-nft-tproxy', 'kmod-inet-diag', 'kmod-tun',
         })
         curl = [line for line in config if line.startswith('CONFIG_PACKAGE_curl=')
                 or line == '# CONFIG_PACKAGE_curl is not set']
         self.assertEqual(curl, ['CONFIG_PACKAGE_curl=y'])
         self.assertIn('CONFIG_PACKAGE_luci-app-attendedsysupgrade=n', config)
+        for package in ('luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box-tiny', 'sing-box'):
+            self.assertIn('CONFIG_PACKAGE_' + package + '=n', config)
         for package in ('luci-theme-aurora', 'luci-app-aurora-config',
                         'luci-i18n-aurora-config-zh-cn'):
             self.assertFalse(any(line.startswith('CONFIG_PACKAGE_' + package + '=')
@@ -110,11 +115,11 @@ class OfficialMigrationTests(unittest.TestCase):
         for package in ('luci-app-firewall', 'luci-app-package-manager', 'autocore',
                         'luci-i18n-firewall-zh-cn', 'luci-i18n-package-manager-zh-cn',
                         'kmod-usb3', 'kmod-usb-storage', 'curl', 'etherwake', 'ttyd',
-                        'luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box',
-                        'firewall4', 'kmod-nft-queue', 'kmod-tun', 'kmod-inet-diag',
-                        'kmod-netlink-diag', 'flock', 'unzip', 'ucode-mod-digest'):
+                        'firewall4', 'kmod-tun', 'kmod-inet-diag', 'kmod-nft-tproxy',
+                        'openwrt-keyring', 'ucode-mod-digest'):
             self.assertIn('CONFIG_PACKAGE_' + package + '=y', config)
-        for package in ('kmod-bonding', 'proto-bonding', 'kmod-fs-btrfs', 'kmod-fuse',
+        for package in ('luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box-tiny', 'sing-box',
+                        'kmod-bonding', 'proto-bonding', 'kmod-fs-btrfs', 'kmod-fuse',
                         'kmod-wireguard', 'kmod-inet-mptcp-diag', 'kmod-mtd-rw',
                         'kmod-tcp-bbr',
                         'exfat-fsck', 'exfat-mkfs', 'fdisk', 'gdisk', 'smartmontools',

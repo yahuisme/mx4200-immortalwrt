@@ -27,14 +27,16 @@
 
 | 应用 | 功能 |
 | --- | --- |
-| [HomeProxy](https://github.com/yahuisme/packages/tree/main/luci-app-homeproxy) | 基于 sing-box 的代理客户端 |
+| [HomeProxy](https://github.com/immortalwrt/homeproxy) | 基于 sing-box-tiny 的代理客户端 |
 | Aurora 配置 | 主题设置 |
 | 高级重启 | MX4200v1/v2、MX4300 支持双分区切换，HomeWRK 不支持 |
 | CPU 性能 | 调节 CPU 调频策略 |
 | 网络唤醒 | 唤醒局域网设备 |
 | 网页终端 | 在浏览器中使用终端 |
 
-HomeProxy 和 sing-box 从 [yahuisme/packages](https://github.com/yahuisme/packages) 的 `main` 分支构建。使用 HomeProxy 前，请添加节点或导入订阅，再选择节点。
+HomeProxy、简体中文包和 `sing-box-tiny` 预装自 ImmortalWrt 官方 Snapshot 签名软件源。可在 **系统 → 软件包** 更新列表，待官方发布兼容的新版本后单独升级；不建议批量升级内核模块。使用 HomeProxy 前，请添加节点或导入订阅，再选择节点。
+
+从旧版固件保留配置升级时，如 Direct 出站节点设置了目标地址或端口覆盖，请先移除该设置；官方 sing-box 已不支持这些出站字段。
 
 Aurora 主题和配置插件使用 [Aurora 项目签名的 APK](https://github.com/eamonxg/luci-theme-aurora)，可在 **系统 → 软件包** 更新。保留配置升级不会重写 Aurora 设置，但主题自身迁移可能重置偏好，升级前建议备份。
 

@@ -27,11 +27,14 @@ def write_device_manifests_fixture(base):
     directory = base / '.device-manifests'
     directory.mkdir()
     for board in BOARDS:
-        rows = ['base-files - 1.0-r1\n', 'curl - 8.1-r1\n']
+        rows = ['base-files - 1.0-r1\n', 'curl - 8.1-r1\n',
+                *(f'{name} - 1-r1\n' for name in ('kmod-inet-diag', 'kmod-nft-tproxy', 'kmod-tun')),
+                *(f"{row['name']} - {row['version']}\n" for row in external_provenance_fixture()['packages']
+                  if row['repository'].startswith('immortalwrt_'))]
         if board != 'linksys_homewrk':
             rows.extend(('luci-app-advanced-reboot - 1-r1\n',
                          'luci-i18n-advanced-reboot-zh-cn - 1-r1\n'))
-        (directory / (board + '.manifest')).write_text(''.join(rows))
+        (directory / (board + '.manifest')).write_text(''.join(sorted(rows)))
     return directory
 
 
@@ -57,6 +60,7 @@ docker_exec() {
     [ "$1" = DK ] && [ "$2" = python3 ] && [ "$3" = /cache-scripts/build_record.py ] && [ "$5" = /build-record ] || return 2
     python3 "$RECORD_HELPER" "$4" build-record "${@:6}"
 }
+docker() { [ "$*" = 'stop DK' ]; }
 ''' + step('Collect build record')['run']
         for fault, diagnostic in (
                 ('ok', None), ('common-only', 'Missing device manifest'),
@@ -65,7 +69,9 @@ docker_exec() {
                 ('malformed', 'Invalid device manifest: linksys_homewrk'),
                 ('symlink', 'Invalid device manifest: linksys_homewrk'),
                 ('wrong-board', 'Invalid device manifest: linksys_homewrk'),
-                ('image-missing', 'Firmware images invalid:')):
+                ('image-missing', 'Firmware images invalid:'),
+                ('missing-tun', 'missing proxy kernel packages'),
+                ('wrong-tiny', 'proxy package does not match signed APK provenance')):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 output, _ = safety.ReleaseTests().fixture(base)
@@ -90,9 +96,14 @@ docker_exec() {
                         home.write_bytes((manifests / 'linksys_mx4200v1.manifest').read_bytes())
                     elif fault == 'image-missing':
                         (output / IMAGE).unlink()
+                    elif fault == 'missing-tun':
+                        home.write_text(home.read_text().replace('kmod-tun - 1-r1\n', ''))
+                    elif fault == 'wrong-tiny':
+                        home.write_text(home.read_text().replace('sing-box-tiny - 1.0-fixture-r1', 'sing-box-tiny - 2-r1'))
                 result = subprocess.run(['bash', '-e', '-c', shell], cwd=base, capture_output=True, text=True,
                                         env=dict(os.environ, DK_OPENWRT=tmp, IMAGE_ID='sha256:' + 'a'*64,
                                                  BUILDER_FINGERPRINT='b'*64,
+                                                 GITHUB_OUTPUT=str(base / 'output'), RUNNER_TEMP=tmp,
                                                  RECORD_HELPER=str(ROOT / 'scripts/build_record.py')))
                 self.assertEqual(result.returncode == 0, diagnostic is None, result.stdout + result.stderr)
                 self.assertTrue((record / 'diagnostics.json').is_file(), result.stderr)
@@ -159,12 +170,11 @@ docker_exec() {
                         self.assertEqual(path.stat().st_mode & 0o444, 0o444)
                 if not missing:
                     revisions = json.loads((record / 'revisions.json').read_text())
-                    self.assertEqual({r['name'] for r in revisions}, {'source', 'feed/packages', 'custom/yahuisme/packages'})
+                    self.assertEqual({r['name'] for r in revisions}, {'source', 'feed/packages'})
                     self.assertEqual(json.loads((record / 'external-packages.json').read_text()),
                                      external_provenance_fixture())
-                    self.assertEqual(json.loads((record / 'build.json').read_text())['custom_sources'][0]['name'], 'custom/yahuisme/packages')
-                    self.assertEqual((record / 'custom-revisions.tsv').read_bytes(),
-                                     (base / '.custom-revisions.tsv').read_bytes())
+                    self.assertEqual(json.loads((record / 'build.json').read_text())['custom_sources'], [])
+                    self.assertFalse((record / 'custom-revisions.tsv').exists())
                     sha = subprocess.check_output(['git', '-C', tmp, 'rev-parse', 'HEAD'], text=True).strip()
                     self.assertEqual(revisions[0]['sha'], sha)
                 else:
@@ -226,9 +236,9 @@ docker_exec() {
                 self.assertEqual((base / 'record/final.config').read_bytes(), (base / '.config').read_bytes())
                 record = json.loads((base / 'record/build.json').read_text())
                 self.assertIsNone(record['external_packages'])
-                self.assertEqual(record['custom_sources'][0]['name'], 'custom/yahuisme/packages')
+                self.assertEqual(record['custom_sources'], [])
                 self.assertEqual({r['name'] for r in json.loads((base / 'record/revisions.json').read_text())},
-                                 {'source', 'feed/packages', 'custom/yahuisme/packages'})
+                                 {'source', 'feed/packages'})
                 if fault != 'empty':
                     self.assertEqual((base / 'record/external-packages.json').read_bytes(), provenance.read_bytes())
 

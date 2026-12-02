@@ -26,6 +26,8 @@ def external_provenance_fixture():
     packages = {
         'eamonxg': ['luci-theme-aurora', 'luci-app-aurora-config',
                     'luci-i18n-aurora-config-zh-cn'],
+        'immortalwrt_luci': ['luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn'],
+        'immortalwrt_packages': ['sing-box-tiny'],
     }
     return {
         'version': 1,
@@ -55,8 +57,6 @@ def write_external_fixture(base):
     path = base / '.external-packages/provenance.json'
     path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps(external_provenance_fixture()) + '\n')
-    (base / '.custom-revisions.tsv').write_text(
-        'yahuisme/packages\thttps://github.com/yahuisme/packages.git\t' + 'd' * 40 + '\n')
     return path
 
 
@@ -85,7 +85,7 @@ class RecordContract(unittest.TestCase):
         return subprocess.run(['python3', str(ROOT / 'scripts/build_record.py'), str(base),
                                str(base / 'record')], capture_output=True, text=True)
 
-    def test_versioned_record_and_legacy_revisions(self):
+    def test_versioned_record_uses_signed_apk_provenance(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             profile, paths = self.fixture(base)
@@ -103,13 +103,12 @@ class RecordContract(unittest.TestCase):
             self.assertEqual(record['builder']['image_id'], environment['image_id'])
             self.assertEqual(record['source'], revisions[0])
             self.assertEqual(record['feeds'], [r for r in revisions if r['name'].startswith('feed/')])
-            self.assertEqual(record['custom_sources'], [revisions[-1]])
+            self.assertEqual(record['custom_sources'], [])
             self.assertEqual(record['external_packages'], external_provenance_fixture())
             self.assertEqual((base / 'record/external-packages.json').read_bytes(),
                              (base / '.external-packages/provenance.json').read_bytes())
-            self.assertEqual({row['name'] for row in revisions}, {'source', 'feed/packages', 'custom/yahuisme/packages'})
-            self.assertEqual((base / 'record/custom-revisions.tsv').read_bytes(),
-                             (base / '.custom-revisions.tsv').read_bytes())
+            self.assertEqual({row['name'] for row in revisions}, {'source', 'feed/packages'})
+            self.assertFalse((base / 'record/custom-revisions.tsv').exists())
             self.assertEqual(record['target'], profile['target'])
             self.assertEqual(record['config']['digest'], 'sha256:' + hashlib.sha256((base / '.config').read_bytes()).hexdigest())
             self.assertEqual({e['name'] for e in record['images']}, {p.name for p in paths})

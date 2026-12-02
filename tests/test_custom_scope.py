@@ -24,8 +24,7 @@ def tree_contents(root):
 
 class CustomScopeTests(unittest.TestCase):
     def test_actual_custom_rejects_unreviewed_version_before_any_tree_writes(self):
-        # Execute the complete production custom/packages scripts, with only the
-        # container mount path relocated. Local real Git objects avoid network.
+        # Execute the production customizer with only the container path relocated.
         cases = (
             ('unsupported', 'VERSION_NUMBER:=26.01.0-rc1\n', ''),
             ('malformed', 'VERSION_NUMBER:=SNAPSHOTgarbage\n', ''),
@@ -35,22 +34,9 @@ class CustomScopeTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            donor = base / 'donor'
-            subprocess.run(['git', 'init', '-q', '-b', 'main', str(donor)], check=True)
-            for name in ('luci-app-homeproxy', 'sing-box'):
-                path = donor / name / 'Makefile'
-                path.parent.mkdir()
-                path.write_text('# local caller-regression recipe: ' + name + '\n')
-            subprocess.run(['git', '-C', str(donor), 'add', '.'], check=True)
-            subprocess.run(['git', '-C', str(donor), '-c', 'user.name=Fixture', '-c',
-                            'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture'], check=True)
-            config = base / 'gitconfig'
-            subprocess.run(['git', 'config', '--file', str(config),
-                            f'url.{donor.as_uri()}.insteadOf',
-                            'https://github.com/yahuisme/packages.git'], check=True)
             hooks = base / 'hooks'
             hooks.mkdir()
-            for name in ('packages.sh', 'external_packages.py', 'homewrk_dts.py', 'settings.sh'):
+            for name in ('external_packages.py', 'homewrk_dts.py', 'settings.sh'):
                 (hooks / name).write_text((ROOT / 'scripts' / name).read_text().replace(
                     '/cache-scripts/', str(hooks) + '/'))
             custom = base / 'custom.sh'
@@ -89,9 +75,7 @@ class CustomScopeTests(unittest.TestCase):
                         (root / 'feeds/luci' / name).symlink_to(root / 'package' / name)
                     before = tree_contents(base)
                     result = subprocess.run(['bash', str(custom)], cwd=root, capture_output=True,
-                                            text=True, env=dict(os.environ, DK_OPENWRT=str(root),
-                                            GIT_CONFIG_GLOBAL=str(config), GIT_CONFIG_NOSYSTEM='1',
-                                            TMPDIR=tmp))
+                                            text=True, env=dict(os.environ, DK_OPENWRT=str(root), TMPDIR=tmp))
                     self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                     self.assertEqual(before, tree_contents(base),
                                      'custom must reject before changing any fixture file/directory')
@@ -161,7 +145,6 @@ python3() {
 bash() {
     case "$1" in
         /cache-scripts/ttyd_compat.sh) [ "$2" = "$DK_OPENWRT" ] && printf 'ttyd\\n' >> "$LOG";;
-        /cache-scripts/packages.sh) printf 'packages\\n' >> "$LOG";;
         /cache-scripts/settings.sh) printf 'settings\\n' >> "$LOG";;
         *) return 98;;
     esac
@@ -179,8 +162,8 @@ python3() {
         return "$?"
     fi
     if [ "$1" = /cache-scripts/external_packages.py ]; then
-        [ "$2" = preflight ] && [ "$3" = "$DK_OPENWRT" ] || return 99
-        printf 'preflight\\n' >> "$LOG"
+        [ "$3" = "$DK_OPENWRT" ] || return 99
+        printf '%s\\n' "$2" >> "$LOG"
         shift
         command python3 "$REAL_EXTERNAL" "$@"
         return "$?"
@@ -193,7 +176,9 @@ python3() {
                                     cwd=root, env=env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual((root / 'calls').read_text().splitlines(),
-                             ['preflight', 'homewrk', 'ttyd', 'ath11k', 'packages', 'settings'])
+                             ['preflight', 'homewrk', 'ttyd', 'ath11k', 'prepare', 'settings'])
+            self.assertTrue((root / '.external-packages.mk').is_file())
+            self.assertFalse((root / '.custom-revisions.tsv').exists())
             selector = r'qcom,(?:ath11k-)?calibration-variant\s*=\s*"[^"]+";'
             self.assertEqual(re.findall(selector, dts.read_text()),
                              re.findall(selector, original_dts))

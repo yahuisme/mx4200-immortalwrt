@@ -12,6 +12,9 @@ import sys
 import tempfile
 
 
+ARCH = 'aarch64_cortex-a53'
+IMMORTALWRT_KEY = 'immortalwrt-snapshots.pem'
+IMMORTALWRT_SNAPSHOT = f'https://downloads.immortalwrt.org/snapshots/packages/{ARCH}'
 REPOSITORIES = {
     'eamonxg': {
         'url': 'https://openwrt.eamonxg.fun/snapshots/apk',
@@ -19,9 +22,25 @@ REPOSITORIES = {
         'key_sha256': 'b1ca40fd0362f7975e67d328d20a06e5e33a83bfa397cd3dc66251c05bef9354',
         'packages': ['luci-theme-aurora', 'luci-app-aurora-config', 'luci-i18n-aurora-config-zh-cn'],
     },
+    **{
+        'immortalwrt_' + feed: {
+            'url': f'{IMMORTALWRT_SNAPSHOT}/{feed}',
+            'key': ('https://raw.githubusercontent.com/immortalwrt/keyring/'
+                    '14e1f88b521f6466dfcc06b055646cfa25e8e02f/apk/' + IMMORTALWRT_KEY),
+            'key_sha256': 'e4c8d058e46468b06c6bfedc858f0d90ddb36e00a42bbfe30b4e79569fe4121b',
+            'native_key': IMMORTALWRT_KEY,
+            'packages': packages,
+        }
+        for feed, packages in (
+            ('luci', ['luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn']),
+            ('packages', ['sing-box-tiny']),
+        )
+    },
 }
-ARCH = 'aarch64_cortex-a53'
+PROXY_PACKAGE_NAMES = {'luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box-tiny'}
+PROXY_KERNEL_PACKAGES = {'kmod-inet-diag', 'kmod-nft-tproxy', 'kmod-tun'}
 RUNTIME_FEEDS = 'etc/apk/repositories.d/customfeeds.list'
+OFFICIAL_RUNTIME_FEEDS = 'etc/apk/repositories.d/immortalwrt-proxy.list'
 DEVICE_ROOTFS_PREPARE = '\t$(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR)/files)\n'
 ADVANCED_REBOOT_CHECK = '\tpython3 /cache-scripts/external_packages.py verify-advanced-reboot $(mkfs_cur_target_dir) '
 HOMEWRK_ROOT = '$(filter $*,$(ROOTFS_ID/linksys_homewrk))'
@@ -160,7 +179,8 @@ def snapshot_assembly_updates(root, texts):
     replace(common, '\t\t$(INCLUDE_DIR)/rootfs.mk $(TOPDIR)/package/Makefile; \\\n',
             '\t\t$(INCLUDE_DIR)/rootfs.mk $(TOPDIR)/package/Makefile \\\n'
             '\t\t$(TOPDIR)/.external-packages.mk $(TOPDIR)/.external-packages/provenance.json \\\n'
-            '\t\t$(TOPDIR)/.external-packages/files/etc/apk/repositories.d/customfeeds.list; \\\n')
+            f'\t\t$(TOPDIR)/.external-packages/files/{RUNTIME_FEEDS} \\\n'
+            f'\t\t$(TOPDIR)/.external-packages/files/{OFFICIAL_RUNTIME_FEEDS}; \\\n')
     replace(common, '\t$(call apk,$(TARGET_DIR)) add --no-cache --initdb --no-scripts --arch $(ARCH_PACKAGES) \\\n',
             '\t$(call apk,$(TARGET_DIR),mx-external) add --no-cache --initdb --no-scripts --arch $(ARCH_PACKAGES) \\\n')
     replace(common, '\t\t$$(cat $(TMP_DIR)/apk_install_list)\n',
@@ -235,7 +255,13 @@ def preflight(root):
 
 
 def runtime_feeds():
-    return ''.join(f'@{tag} {repo["url"]}/packages.adb\n' for tag, repo in REPOSITORIES.items())
+    # Native sysupgrade can restore customfeeds.list from the older image.
+    # Keep official proxy tags in a separate, firmware-owned file.
+    feeds = {RUNTIME_FEEDS: '', OFFICIAL_RUNTIME_FEEDS: ''}
+    for tag, repo in REPOSITORIES.items():
+        path = OFFICIAL_RUNTIME_FEEDS if 'native_key' in repo else RUNTIME_FEEDS
+        feeds[path] += f'@{tag} {repo["url"]}/packages.adb\n'
+    return feeds
 
 
 def make_fragment():
@@ -246,6 +272,10 @@ def make_fragment():
             'MX_EXTERNAL_REPOSITORIES:=' + repositories + '\n').encode('utf-8')
 
 
+def key_filename(tag, repo):
+    return repo.get('native_key', tag + '.pem')
+
+
 def prepare(root):
     root = Path(root).resolve()
     version, updates = reviewed_assembly(root)  # Check all boundaries before writing.
@@ -254,7 +284,8 @@ def prepare(root):
     (root / '.external-packages.mk').write_bytes(make_fragment())
     # Runtime entries are editable by LuCI and contain no builder paths.
     overlay = '.external-packages/files' if version == 'SNAPSHOT' else 'files'
-    put(root / overlay, RUNTIME_FEEDS, runtime_feeds())
+    for path, text in runtime_feeds().items():
+        put(root / overlay, path, text)
 
 
 def download(url, path):
@@ -287,17 +318,24 @@ def snapshot(root, apk, repositories=None):
         for key in root.glob('*.pem'):
             if 'PRIVATE KEY' not in key.read_text():
                 shutil.copyfile(key, keys / key.name)
-        rows, feeds = [], []
+        rows, feeds, verified_keys = [], [], set()
         for tag, repo in repositories.items():
-            key = keys / (tag + '.pem')
-            download(repo['key'], key)
+            key = keys / key_filename(tag, repo)
+            if key not in verified_keys:
+                download(repo['key'], key)
             if digest(key) != repo['key_sha256']:
                 raise ValueError('Upstream signing key changed: ' + tag)
+            verified_keys.add(key)
             mirror = stage / tag
             mirror.mkdir()
             index = mirror / 'packages.adb'
             download(repo['url'] + '/packages.adb', index)
-            command = [apk, '--root', str(stage / 'resolver'), '--keys-dir', str(keys),
+            # Authenticate each index only with its own key, not another feed's
+            # key or the local build key. The combined keyring is for assembly.
+            trust = stage / ('trust-' + tag)
+            trust.mkdir()
+            shutil.copyfile(key, trust / key.name)
+            command = [apk, '--root', str(stage / 'resolver'), '--keys-dir', str(trust),
                        '--arch', ARCH, '--repositories-file', '/dev/null', '--no-cache', '--no-logfile']
             subprocess.run(command + ['verify', str(index)], check=True)
             data = json.loads(subprocess.check_output(command + ['adbdump', '--format', 'json', str(index)], text=True))
@@ -334,8 +372,11 @@ def snapshot(root, apk, repositories=None):
                 shutil.rmtree(target)
             shutil.move(str(stage / name), target)
         overlay = '.external-packages/files' if version == 'SNAPSHOT' else 'files'
-        for tag in repositories:
-            key = destination / 'keys' / (tag + '.pem')
+        for tag, repo in repositories.items():
+            if 'native_key' in repo:
+                # openwrt-keyring supplies the same trust anchor in the final image.
+                continue
+            key = destination / 'keys' / key_filename(tag, repo)
             target = root / overlay / 'etc/apk/keys' / key.name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(key, target)
@@ -417,9 +458,16 @@ def verify_root(root, provenance):
         raise ValueError('Incomplete or ambiguous external APK provenance')
     installed = installed_packages(root)
     world = (root / 'etc/apk/world').read_text().splitlines()
-    for name in ('luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box'):
+    if 'sing-box' in installed:
+        raise ValueError('Unexpected full sing-box package')
+    for row in record['packages']:
+        if installed.get(row['name']) != row['version']:
+            raise ValueError('Missing or wrong official APK version: ' + row['name'])
+        if row['name'] + '@' + row['repository'] not in world:
+            raise ValueError('Missing updatable tagged world constraint: ' + row['name'])
+    for name in sorted(PROXY_KERNEL_PACKAGES):
         if not installed.get(name):
-            raise ValueError('Missing source-built proxy package: ' + name)
+            raise ValueError('Missing native proxy kernel package: ' + name)
     for name in ('etc/config/homeproxy', 'usr/share/luci/menu.d/luci-app-homeproxy.json',
                  'usr/lib/lua/luci/i18n/homeproxy.zh-cn.lmo'):
         if not (root / name).is_file() or not (root / name).stat().st_size:
@@ -453,20 +501,18 @@ def verify_root(root, provenance):
         if (not stat.S_ISREG(info.st_mode) or not info.st_size or
                 info.st_mode & required_mode != required_mode):
             raise ValueError('Invalid standard firmware file: ' + name)
-    for row in record['packages']:
-        if installed.get(row['name']) != row['version']:
-            raise ValueError('Missing or wrong official APK version: ' + row['name'])
-        if row['name'] + '@' + row['repository'] not in world:
-            raise ValueError('Missing updatable tagged world constraint: ' + row['name'])
-    feeds = (root / RUNTIME_FEEDS).read_bytes()
-    if b'file://' in feeds:
-        raise ValueError('Build-only repository leaked into firmware')
-    # A malformed earlier line can prevent APK loading later valid entries.
-    if feeds != runtime_feeds().encode():
-        raise ValueError('Missing runtime repository or noncanonical generated feed')
+    for path, expected in runtime_feeds().items():
+        file = root / path
+        feeds = file.read_bytes() if file.is_file() else b''
+        if b'file://' in feeds:
+            raise ValueError('Build-only repository leaked into firmware')
+        # A malformed earlier line can prevent APK loading later valid entries.
+        if feeds != expected.encode():
+            raise ValueError('Missing runtime repository or noncanonical generated feed: ' + path)
     for feed in record['repositories']:
         tag = feed['name']
-        if digest(root / 'etc/apk/keys' / (tag + '.pem')) != feed['key_sha256']:
+        key = root / 'etc/apk/keys' / key_filename(tag, REPOSITORIES[tag])
+        if not key.is_file() or digest(key) != feed['key_sha256']:
             raise ValueError('Missing or wrong runtime signing key: ' + tag)
     return installed
 

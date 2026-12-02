@@ -2,8 +2,8 @@
 
 Integration inputs are reusable, external fixtures: MX_APK_SOURCE_FIXTURE holds
 four untouched official assembly/version files; MX_APK_RUNTIME_FIXTURE contains a native
-apk-wrapper executable, eamonxg-mirror and keys/eamonxg.pem; MX_APK_ROOT_FIXTURE
-is an isolated real installed APK root (an extracted official image suffices).
+apk-wrapper, a signed mirror per repository and both public keys; MX_APK_ROOT_FIXTURE
+is an isolated installed APK root with the native dependencies but without the old proxy packages.
 Missing integration inputs skip explicitly, never substitute a fake verifier.
 Synthetic root metadata below tests only verify_root failure handling, not APK
 trust, source package compilation, sing-box execution or target runtime.
@@ -20,7 +20,8 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE_PACKAGES = ('luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box')
+PROXY_APKS = ('luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box-tiny')
+PROXY_KMODS = ('kmod-inet-diag', 'kmod-nft-tproxy', 'kmod-tun')
 CPU_PACKAGES = ('luci-app-cpufreq', 'luci-i18n-cpufreq-zh-cn')
 CPU_FILES = ('www/luci-static/resources/view/cpufreq.js',
              'usr/share/rpcd/acl.d/luci-app-cpufreq.json',
@@ -65,7 +66,7 @@ def initialize(root, source):
 
 def local_repositories(module, directory):
     return {tag: dict(repo, url=(directory / (tag + '-mirror')).as_uri(),
-                      key=(directory / 'keys' / (tag + '.pem')).as_uri())
+                      key=(directory / 'keys' / module.key_filename(tag, repo)).as_uri())
             for tag, repo in module.REPOSITORIES.items()}
 
 
@@ -448,8 +449,9 @@ class ExternalPackageTests(unittest.TestCase):
                 self.assertEqual((root / 'events').read_text().splitlines(),
                                  ['refresh', 'verify'] if cache_hit else ['refresh', 'apk', 'verify'])
             args = (root / 'args').read_text()
-            for name in helper().REPOSITORIES['eamonxg']['packages']:
-                self.assertIn(f'<{name}@eamonxg>', args)
+            for tag, repo in helper().REPOSITORIES.items():
+                for name in repo['packages']:
+                    self.assertIn(f'<{name}@{tag}>', args)
             self.assertIn('<kernel=1_rc2>', args)
             (root / 'events').unlink()
             result = run('package/install', FAIL='yes')
@@ -483,7 +485,8 @@ class ExternalPackageTests(unittest.TestCase):
                 self.assertEqual((root / 'events').read_text().splitlines(),
                                  ['apk', 'verify'] if formal else ['apk'])
                 target_root = root / ('device' if formal else 'ram')
-                self.assertEqual((target_root / helper().RUNTIME_FEEDS).is_file(), formal)
+                for path in helper().runtime_feeds():
+                    self.assertEqual((target_root / path).is_file(), formal)
                 self.assertEqual((target_root / 'etc/apk/keys/eamonxg.pem').is_file(), formal)
 
             self.assertEqual(run('target-dir-homewrk-test').returncode, 0)
@@ -550,14 +553,14 @@ class ExternalPackageTests(unittest.TestCase):
             packages = [dict(name=pkg, version='1', repository=tag)
                         for tag, repo in module.REPOSITORIES.items() for pkg in repo['packages']]
             base_db = ''.join(f'P:{pkg}\nV:1\n\n' for pkg in (
-                'base-files', *SOURCE_PACKAGES, *CPU_PACKAGES, *NATIVE_PAYLOAD,
+                'base-files', *PROXY_KMODS, *CPU_PACKAGES, *NATIVE_PAYLOAD,
                 *(row['name'] for row in packages)))
             (common / 'etc/apk').mkdir(parents=True)
             (common / 'etc/apk/world').write_text(''.join(
                 f"{row['name']}@{row['repository']}\n" for row in packages))
             keys = []
-            for tag in module.REPOSITORIES:
-                key = root / 'files/etc/apk/keys' / (tag + '.pem')
+            for tag, repo in module.REPOSITORIES.items():
+                key = root / 'files/etc/apk/keys' / module.key_filename(tag, repo)
                 key.parent.mkdir(parents=True, exist_ok=True)
                 key.write_text('fixture, not a signing key\n')
                 keys.append(dict(name=tag, key_sha256=hashlib.sha256(key.read_bytes()).hexdigest()))
@@ -716,14 +719,15 @@ class ExternalPackageTests(unittest.TestCase):
             for tag in module.REPOSITORIES:
                 shutil.copytree(runtime / (tag + '-mirror'), root / (tag + '-mirror'))
             repositories = local_repositories(module, root)
-            for tag in repositories:
-                repositories[tag]['key'] = (runtime / 'keys' / (tag + '.pem')).as_uri()
+            for tag, repo in repositories.items():
+                repo['key'] = (runtime / 'keys' / module.key_filename(tag, repo)).as_uri()
             module.snapshot(root, apk, repositories)
             provenance = root / '.external-packages/provenance.json'
             key_path = 'etc/apk/keys/eamonxg.pem'
             self.assertFalse((root / 'files' / key_path).exists())
             self.assertEqual((root / '.external-packages/files' / key_path).read_bytes(),
                              (runtime / 'keys/eamonxg.pem').read_bytes())
+            self.assertFalse((root / '.external-packages/files/etc/apk/keys/immortalwrt-snapshots.pem').exists())
             record = json.loads(provenance.read_text())
             self.assertEqual({p['name'] for p in record['packages']},
                              {p for repo in repositories.values() for p in repo['packages']})
@@ -733,10 +737,16 @@ class ExternalPackageTests(unittest.TestCase):
             for row in record['packages']:
                 self.assertEqual((root / (row['repository'] + '-mirror') / row['filename']).read_bytes(),
                                  (root / '.external-packages' / row['repository'] / row['filename']).read_bytes())
-            tag = 'eamonxg'
+            tag = 'immortalwrt_luci'
             index = root / (tag + '-mirror/packages.adb')
             saved = index.read_bytes()
             index.write_bytes(saved[:-16] + b'x' * 16)
+            with self.assertRaises(subprocess.CalledProcessError):
+                module.snapshot(root, apk, repositories)
+            self.assertFalse(provenance.exists())
+            index.write_bytes(saved)
+            # A different trusted feed cannot sign the official LuCI index.
+            index.write_bytes((root / 'eamonxg-mirror/packages.adb').read_bytes())
             with self.assertRaises(subprocess.CalledProcessError):
                 module.snapshot(root, apk, repositories)
             self.assertFalse(provenance.exists())
@@ -747,11 +757,11 @@ class ExternalPackageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'signing key changed'):
                 module.snapshot(root, apk, repositories)
             self.assertFalse(provenance.exists())
-            repositories[tag]['key'] = (runtime / 'keys/eamonxg.pem').as_uri()
+            repositories[tag]['key'] = (runtime / 'keys/immortalwrt-snapshots.pem').as_uri()
             # Restore successful provenance before testing a failed package refresh.
             module.snapshot(root, apk, repositories)
             package = root / (tag + '-mirror') / next(
-                row['filename'] for row in record['packages'] if row['name'] == 'luci-theme-aurora')
+                row['filename'] for row in record['packages'] if row['name'] == 'luci-app-homeproxy')
             saved = package.read_bytes()
             package.write_bytes(saved[:-5] + b'xxxxx')
             with self.assertRaises((ValueError, subprocess.CalledProcessError)):
@@ -790,16 +800,17 @@ class ExternalPackageTests(unittest.TestCase):
                     rows = rows['packages']
                 installed = {row['name']: row['version'] for row in rows}
                 self.assertEqual(module.installed_packages(target, strict=True), installed)
+                self.assertNotIn('sing-box', installed)
+                self.assertTrue(all(name in installed for name in PROXY_KMODS))
                 world = (target / 'etc/apk/world').read_text().splitlines()
                 for row in record['packages']:
                     self.assertEqual(installed[row['name']], row['version'])
                     self.assertIn(row['name'] + '@' + row['repository'], world)
-                # Official base roots need not contain locally compiled proxy
-                # packages: exercise the genuine fail-closed boundary, not stubs.
-                if all(name in installed for name in SOURCE_PACKAGES):
+                # An uncustomized fixture can lack project-specific packages.
+                if 'luci-app-cpufreq' in installed:
                     module.verify_root(target, root / '.external-packages/provenance.json')
                 else:
-                    with self.assertRaisesRegex(ValueError, 'Missing source-built proxy package'):
+                    with self.assertRaisesRegex(ValueError, 'Missing CPU performance package'):
                         module.verify_root(target, root / '.external-packages/provenance.json')
 
             assert_native_root(image, command)
@@ -816,15 +827,31 @@ class ExternalPackageTests(unittest.TestCase):
                 subprocess.run(device_command + ['add', 'luci-i18n-aurora-config-zh-cn@eamonxg'],
                                check=True, capture_output=True, text=True)
                 assert_native_root(target, device_command)
-            # The same native query/upgrade shape used by LuCI's backend.
-            query = [arg for arg in command if arg != '--no-scripts']
+            # Use the generated runtime repository file for LuCI's query and
+            # upgrade path, relocating only download URLs to the frozen mirrors.
+            generated = module.runtime_feeds()
+            for path, expected in generated.items():
+                self.assertEqual((image / path).read_text(), expected)
+            # A retained sysupgrade may restore the editable Aurora file from
+            # an older image. It must not replace the official proxy tags.
+            custom = image / module.RUNTIME_FEEDS
+            custom.write_text('@eamonxg ' + module.REPOSITORIES['eamonxg']['url'] + '/packages.adb\n'
+                              '# retained local configuration\n')
+            feed_text = ''.join((image / path).read_text() for path in generated)
+            for tag, repo in module.REPOSITORIES.items():
+                feed_text = feed_text.replace(repo['url'], repositories[tag]['url'])
+            fixture_feed = root / 'runtime-repositories.list'
+            fixture_feed.write_text(feed_text)
+            query = [str(runtime / 'apk-wrapper'), '--root', str(image), '--arch', module.ARCH,
+                     '--keys-dir', str(image / 'etc/apk/keys'), '--repositories-file', str(fixture_feed),
+                     '--no-network', '--no-logfile']
             for args in (['query', '--fields', 'all', '--format', 'json', '--installed', '--from', 'system', '*'],
                          ['query', '--fields', 'all', '--format', 'json', '--available', '*']):
                 result = subprocess.run(query + args, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                for name in module.REPOSITORIES['eamonxg']['packages']:
+                for name in (name for repo in repositories.values() for name in repo['packages']):
                     self.assertIn(name, result.stdout)
-            subprocess.run(command + ['upgrade', '--simulate', *module.REPOSITORIES['eamonxg']['packages']],
+            subprocess.run(query + ['--no-scripts', 'upgrade', '--simulate', *(row['name'] for row in record['packages'])],
                            check=True, capture_output=True, text=True)
             aurora = json.loads((image / 'usr/share/luci/menu.d/luci-app-aurora.json').read_text())
             self.assertTrue(aurora)
@@ -832,12 +859,14 @@ class ExternalPackageTests(unittest.TestCase):
 
     def test_theme_feed_and_source_package_contract(self):
         module = helper()
-        self.assertEqual(set(module.REPOSITORIES), {'eamonxg'})
+        self.assertEqual(set(module.REPOSITORIES), {'eamonxg', 'immortalwrt_luci', 'immortalwrt_packages'})
         self.assertEqual(module.REPOSITORIES['eamonxg']['packages'],
                          ['luci-theme-aurora', 'luci-app-aurora-config', 'luci-i18n-aurora-config-zh-cn'])
         self.assertEqual(module.REPOSITORIES['eamonxg']['url'], 'https://openwrt.eamonxg.fun/snapshots/apk')
         recipe = (ROOT / 'user/default/config.diff').read_text()
-        for name in SOURCE_PACKAGES:
+        for name in (*PROXY_APKS, 'sing-box'):
+            self.assertIn('CONFIG_PACKAGE_' + name + '=n', recipe)
+        for name in PROXY_KMODS:
             self.assertIn('CONFIG_PACKAGE_' + name + '=y', recipe)
 
     def test_root_verifier_failure_injection_with_transparent_metadata_stubs(self):
@@ -848,7 +877,7 @@ class ExternalPackageTests(unittest.TestCase):
             root = Path(tmp)
             packages = [dict(name=name, version='fixture-version', repository=tag)
                         for tag, repo in module.REPOSITORIES.items() for name in repo['packages']]
-            installed = {name: 'fixture-version' for name in (*SOURCE_PACKAGES, *CPU_PACKAGES, *NATIVE_PAYLOAD)}
+            installed = {name: 'fixture-version' for name in (*PROXY_KMODS, *CPU_PACKAGES, *NATIVE_PAYLOAD)}
             installed.update({row['name']: row['version'] for row in packages})
             def write_installed():
                 (root / 'lib/apk/db/installed').write_text(''.join(
@@ -862,12 +891,12 @@ class ExternalPackageTests(unittest.TestCase):
             write_installed()
             world = put('etc/apk/world', ''.join(
                 row['name'] + '@' + row['repository'] + '\n' for row in packages).encode())
-            feeds = put('etc/apk/repositories.d/customfeeds.list', ''.join(
-                '@' + tag + ' ' + repo['url'] + '/packages.adb\n'
-                for tag, repo in module.REPOSITORIES.items()).encode())
+            feed_files = {path: put(path, text.encode()) for path, text in module.runtime_feeds().items()}
+            feeds = feed_files[module.RUNTIME_FEEDS]
+            official_feeds = feed_files[module.OFFICIAL_RUNTIME_FEEDS]
             keys = []
-            for tag in module.REPOSITORIES:
-                key = put('etc/apk/keys/' + tag + '.pem', b'unit key, not a signature fixture\n')
+            for tag, repo in module.REPOSITORIES.items():
+                key = put('etc/apk/keys/' + module.key_filename(tag, repo), b'unit key, not a signature fixture\n')
                 keys.append(dict(name=tag, key_sha256=hashlib.sha256(key.read_bytes()).hexdigest()))
             for name in RUNTIME_FILES + CPU_FILES:
                 put(name)
@@ -909,14 +938,21 @@ class ExternalPackageTests(unittest.TestCase):
                 with self.subTest(cpu_payload=name), self.assertRaisesRegex(ValueError, 'Missing CPU performance runtime file'):
                     module.verify_root(root, provenance)
                 path.write_bytes(saved)
-            for name in SOURCE_PACKAGES:
+            for name in (*PROXY_APKS, *PROXY_KMODS):
                 with self.subTest(package=name):
                     version = installed.pop(name)
                     write_installed()
-                    with self.assertRaisesRegex(ValueError, 'Missing source-built proxy package'):
+                    diagnostic = 'Missing or wrong official APK version' if name in PROXY_APKS else 'Missing native proxy kernel package'
+                    with self.assertRaisesRegex(ValueError, diagnostic + ': ' + name):
                         module.verify_root(root, provenance)
                     installed[name] = version
                     write_installed()
+            installed['sing-box'] = 'unexpected'
+            write_installed()
+            with self.assertRaisesRegex(ValueError, 'Unexpected full sing-box package'):
+                module.verify_root(root, provenance)
+            del installed['sing-box']
+            write_installed()
             for name in RUNTIME_FILES:
                 path = root / name
                 saved = path.read_bytes()
@@ -972,7 +1008,9 @@ class ExternalPackageTests(unittest.TestCase):
                     (feeds, feeds.read_bytes().replace(b'\n', b'\r\n'), 'Missing runtime repository'),
                     (feeds, feeds.read_bytes().rstrip() + b'.other\n', 'Missing runtime repository'),
                     (feeds, feeds.read_bytes().rstrip() + b'#other\n', 'Missing runtime repository'),
-                    (root / 'etc/apk/keys/eamonxg.pem', b'changed key', 'runtime signing key')):
+                    (official_feeds, b'', 'Missing runtime repository'),
+                    (root / 'etc/apk/keys/eamonxg.pem', b'changed key', 'runtime signing key'),
+                    (root / 'etc/apk/keys/immortalwrt-snapshots.pem', b'changed key', 'runtime signing key')):
                 with self.subTest(error=error):
                     saved = path.read_bytes()
                     path.write_bytes(replacement)

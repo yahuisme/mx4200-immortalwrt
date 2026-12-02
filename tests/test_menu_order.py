@@ -4,8 +4,8 @@ The digest-locked fixture contains complete package-source menu files at exact
 Git revisions, not firmware overlays. See installed_rootfs for opt-in single
 or four-device extracted root checks, including all actual menu siblings.
 Installed checks also require MX_MENU_RECORD=<matching build-record/build.json>;
-the recorded LuCI and custom source SHAs select a reviewed source baseline,
-cross-checked against installed luci-base. No expected bytes come from installed menus.
+the recorded LuCI SHA and HomeProxy source/APK identity select a reviewed baseline,
+cross-checked against the installed packages. No expected bytes come from installed menus.
 """
 import copy
 import hashlib
@@ -18,6 +18,7 @@ import unittest
 from unittest.mock import patch
 
 from installed_rootfs import roots
+from scripts.external_packages import REPOSITORIES, installed_packages
 
 ROOT = Path(__file__).resolve().parents[1]
 MENUS = ROOT / 'user/default/files/usr/share/luci/menu.d'
@@ -46,6 +47,10 @@ PARENT = 'admin/services/homeproxy'
 TERMINAL = 'admin/services/ttyd'
 PROXY_MENU = 'luci-app-homeproxy.json'
 TERMINAL_MENU = 'luci-app-ttyd.json'
+OFFICIAL_PROXY_URL = 'https://downloads.immortalwrt.org/snapshots/packages/aarch64_cortex-a53/luci'
+# The verified APK menu is byte-identical to the existing locked source menu.
+OFFICIAL_PROXY_APKS = {'26.288.69563~17f97c0':
+                       'fc26783e12cc276b9761b9027ac90405b5b4769bd669b7397eb505da1028549d'}
 
 
 def menu_files(directory):
@@ -89,8 +94,19 @@ def installed_source(root, record=None):
     reviewed = REVIEWED_STABLE_CUSTOMS if baseline == STABLE_LUCI else REVIEWED_SNAPSHOT_CUSTOMS
     custom = [row for row in record.get('custom_sources', [])
               if row.get('name') == 'custom/yahuisme/packages']
-    assert (len(custom) == 1 and custom[0].get('url') == 'https://github.com/yahuisme/packages.git'
-            and custom[0].get('sha') in reviewed), 'Unreviewed HomeProxy menu source'
+    if not custom and record.get('custom_sources') == []:
+        external = record.get('external_packages') or {}
+        feeds = [row for row in external.get('repositories', []) if row.get('name') == 'immortalwrt_luci']
+        proxy = [row for row in external.get('packages', []) if row.get('name') == 'luci-app-homeproxy']
+        assert (len(feeds) == 1 and feeds[0].get('url') == OFFICIAL_PROXY_URL and len(proxy) == 1
+                and proxy[0].get('repository') == 'immortalwrt_luci'
+                and proxy[0].get('version') in OFFICIAL_PROXY_APKS
+                and proxy[0].get('sha256') == OFFICIAL_PROXY_APKS[proxy[0]['version']]), 'Unreviewed HomeProxy menu source'
+        assert installed_packages(root).get('luci-app-homeproxy') == proxy[0]['version'], (
+            'installed HomeProxy version does not match signed APK')
+    else:
+        assert (len(custom) == 1 and custom[0].get('url') == 'https://github.com/yahuisme/packages.git'
+                and custom[0].get('sha') in reviewed), 'Unreviewed HomeProxy menu source'
     # Package identity is only a cross-check, never a source of expected menu bytes.
     packages = (root / 'lib/apk/db/installed').read_text().split('\n\n')
     versions = [line[2:] for block in packages if 'P:luci-base' in block.splitlines()
@@ -323,6 +339,27 @@ class MenuOrderTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, 'luci-base.*revision'):
                 installed_source(root, record)
 
+    def test_official_homeproxy_apk_menu_is_bound_to_the_record_and_installed_version(self):
+        luci = SAME_SNAPSHOT_MENUS[0]
+        version, sha = next(iter(OFFICIAL_PROXY_APKS.items()))
+        proxy = dict(name='luci-app-homeproxy', repository='immortalwrt_luci', version=version, sha256=sha)
+        feeds = [dict(name='immortalwrt_luci', url=OFFICIAL_PROXY_URL)]
+        record = dict(feeds=[dict(name='feed/luci', url='https://github.com/immortalwrt/luci.git', sha=luci)],
+                      custom_sources=[], external_packages=dict(repositories=feeds, packages=[proxy]))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db = root / 'lib/apk/db/installed'
+            db.parent.mkdir(parents=True)
+            base = f'P:luci-base\nV:26.328.10257~{luci[:7]}\n\n'
+            db.write_text(base + f'P:luci-app-homeproxy\nV:{version}\n\n')
+            self.assertEqual(installed_source(root, record), source_menus(SNAPSHOT_LUCI))
+            for rows in ([], [proxy, proxy], [dict(proxy, sha256='a' * 64)], [dict(proxy, repository='other')]):
+                with self.assertRaisesRegex(AssertionError, 'Unreviewed HomeProxy menu source'):
+                    installed_source(root, dict(record, external_packages=dict(repositories=feeds, packages=rows)))
+            db.write_text(base + 'P:luci-app-homeproxy\nV:20261130-r1\n\n')
+            with self.assertRaisesRegex(AssertionError, 'installed HomeProxy version'):
+                installed_source(root, record)
+
     def test_stable_and_snapshot_contracts_keep_all_source_checks(self):
         stable = source_menus(STABLE_LUCI)
         snapshot = source_menus(SNAPSHOT_LUCI)
@@ -355,7 +392,9 @@ class MenuOrderTests(unittest.TestCase):
                     'luci-app-aurora.json', 'luci-app-cpufreq.json'}
         self.assertEqual(set(self.source), expected)
         recipe = (ROOT / 'user/default/config.diff').read_text()
-        for package in ('homeproxy', 'ttyd', 'wol', 'advanced-reboot', 'cpufreq'):
+        self.assertIn('luci-app-homeproxy', REPOSITORIES['immortalwrt_luci']['packages'])
+        self.assertIn('CONFIG_PACKAGE_luci-app-homeproxy=n', recipe.splitlines())
+        for package in ('ttyd', 'wol', 'advanced-reboot', 'cpufreq'):
             self.assertIn('CONFIG_PACKAGE_luci-app-' + package + '=y', recipe)
         self.assertEqual(set(self.source[PROXY_MENU]),
                          {PARENT, *(PARENT + '/' + n for n in ('client', 'node', 'server', 'status'))})
