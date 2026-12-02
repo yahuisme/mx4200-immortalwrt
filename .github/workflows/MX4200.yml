@@ -540,7 +540,7 @@ jobs:
           tags[$GROUP]=$(jq -er --arg group "$GROUP" '.[$group].tag' "$inventory")
         done
         release_tags=("${tags[mx4200]}" "${tags[mx4300-homewrk]}")
-        release_inventory="repos/$GITHUB_REPOSITORY/releases?per_page=100"
+
         # Use the checkout's Git credentials, as for tag cleanup. An empty
         # lease requires each new ref to be absent; a conflict creates neither.
         missing_tags=$(python3 scripts/verify_release.py --check-tags "${release_tags[@]}")
@@ -589,13 +589,14 @@ jobs:
             -F draft=false -f make_latest="$LATEST" --silent
           release_ids[$GROUP]=$(python3 scripts/verify_release.py --group "$GROUP" --expected-id "$id" "$VERSION" "$inventory")
         done
-        # Plan retention for both verified groups from the same inventory.
+        # The REST list can omit newly published releases even after exact
+        # readback succeeds. Require both anchors in a complete GraphQL inventory.
         select_old_releases() {
           python3 scripts/release_retention.py "${tags[mx4200]}" "${tags[mx4300-homewrk]}" \
             "${release_ids[mx4200]}" "${release_ids[mx4300-homewrk]}" "$@"
         }
         refresh_releases() {
-          releases=$(gh api --paginate --slurp "$release_inventory") &&
+          releases=$(python3 scripts/release_inventory.py) &&
             eligible=$(select_old_releases "$@" <<< "$releases")
         }
         current_main
@@ -641,6 +642,13 @@ jobs:
               continue
             fi
             [ -n "$tag_sha" ] || continue
+            # A count-preserving change between pages can hide a reused tag.
+            # Require two matching reads; the Release and Git APIs are not atomic.
+            post_delete_releases=$releases
+            if ! refresh_releases "$id" || [[ "$releases" != "$post_delete_releases" ]]; then
+              echo "::warning::Keeping tag $tag: Release inventory changed before tag deletion or could not be confirmed; stopping cleanup for both groups"
+              break
+            fi
             current_main
             ref="refs/tags/$tag"
             git push --no-follow-tags --force-with-lease="$ref:$tag_sha" origin ":$ref" ||

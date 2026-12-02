@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 from test_cache_workflow import ROOT, step
+from release_inventory_fixture import GRAPHQL_API, GRAPHQL_STUB
 
 GROUPS = {'mx4200': 'MX4200', 'mx4300-homewrk': 'MX4300'}
 RELEASE_IDS = {'mx4200': 100001, 'mx4300-homewrk': 100002}
@@ -21,11 +22,12 @@ INITRAMFS = 'immortalwrt-qualcommax-ipq807x-linksys_homewrk-initramfs-uImage.itb
 RELEASE_ENDPOINT = 'repos/fixture/repo/releases/'
 REF_ENDPOINT = 'repos/fixture/repo/git/ref/tags/'
 MAIN = ['api', 'repos/fixture/repo/git/ref/heads/main', '--jq', '.object.sha']
-LIST_RELEASES = ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_page=100']
+LIST_RELEASES = GRAPHQL_API
 STUB = r'''#!/usr/bin/env python3
 import hashlib, json, os, subprocess, sys
 from pathlib import Path
 from urllib.parse import unquote
+''' + GRAPHQL_STUB + r'''
 root = Path(os.environ['STUB_ROOT']); a = sys.argv[1:]; mode = os.environ.get('CASE', 'fresh')
 endpoint = 'repos/fixture/repo/releases/'
 old_tag = os.environ['FIXTURE_OLD_MX4200']
@@ -170,25 +172,33 @@ if a[0] == 'api' and '/releases/assets/' in a[1]:
     asset_id = int(a[1].rsplit('/', 1)[-1])
     sys.stdout.buffer.write(b'wrong content' if mode == 'download-corrupt' else (root/f'asset-{asset_id}').read_bytes())
     sys.exit(8 if mode == 'download-failed' else 0)
-if a == ['api','--paginate','--slurp','repos/fixture/repo/releases?per_page=100']:
-    # An uploaded draft need not appear in the paginated inventory.
+if a == REST_API and mode == 'rest-omits-current':
+    pages = json.loads((root/'rows').read_text())
+    print(json.dumps([[row for row in pages[0] if row['id'] not in release_ids.values()]]))
+    sys.exit(0)
+if a == GRAPHQL_API:
     if mode.startswith('pre-delete-') and (root/'old-id-read').exists():
         pages = json.loads((root/'rows').read_text())
         if mode == 'pre-delete-peer-replaced':
             next(row for page in pages for row in page if row['id'] == 100002)['id'] = 100003
         if mode == 'pre-delete-candidate-republished':
             next((row for page in pages for row in page if row['id'] == 2), {})['published_at'] = '2026-11-24T00:01:00Z'
-        print(json.dumps(pages)); sys.exit(0)
+        print_inventory(pages); sys.exit(0)
     if (root/'last-deleted').exists() and (root/'last-deleted').read_text() == '2':
-        if mode == 'post-list-error': print((root/'rows').read_text()); sys.exit(17)
+        if mode == 'post-list-error': print_inventory_file(root/'rows'); sys.exit(17)
         if mode == 'post-list-malformed': print('{'); sys.exit(0)
         pages = json.loads((root/'rows').read_text())
         if mode == 'post-list-invalid-page': pages.append([])
         if mode == 'post-list-invalid-row': pages[-1][-1] = dict(tag_name='Other')
         if mode in ('post-list-peer-replaced', 'post-list-peer-replaced-no-ref'):
             next(row for page in pages for row in page if row['id'] == 100002)['id'] = 100003
-        print(json.dumps(pages)); sys.exit(0)
-    print((root/'rows').read_text()); sys.exit(1 if mode == 'list' else 0)
+        if mode == 'post-list-same-count-drift':
+            marker = root/'first-post-list'
+            if marker.exists():
+                pages[0][0] = dict(id=1000000, tag_name=old_tag, draft=True, prerelease=False, published_at=None)
+            marker.touch()
+        print_inventory(pages); sys.exit(0)
+    print_inventory_file(root/'rows'); sys.exit(1 if mode == 'list' else 0)
 if a[0] == 'api' and a[1].startswith(endpoint) and a[1][len(endpoint):].isdigit():
     assert len(a) == 2
     release_id = int(a[1][len(endpoint):])
@@ -371,6 +381,13 @@ def replay(base, pages, mode='fresh', *, sha='a'*40, git_env=None):
 
 
 class DualPublicationTests(unittest.TestCase):
+    def test_rest_list_omitting_verified_publications_does_not_block_retention(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            result, calls = replay(base, staged_fixture(base), 'rest-omits-current')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(list(filter(is_delete, calls)), paired_deletes((2, OLD_MX4200), (4, OLD_MX4300)), result.stderr)
+
     def test_mismatched_peer_tag_blocks_both_release_creates(self):
         for mode in ('wrong-lightweight-peer', 'wrong-annotated-peer'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
@@ -527,7 +544,7 @@ class DualPublicationTests(unittest.TestCase):
                 self.assertEqual([a for a in calls if is_delete(a)],
                                  list(map(release_delete, ids)) + [tag_delete(OLD_MX4300)])
                 self.assertEqual(calls.count(tag_read(OLD_MX4200)), int(2 in ids))
-                self.assertEqual(calls.count(LIST_RELEASES), 3 + int(2 in ids))
+                self.assertEqual(calls.count(LIST_RELEASES), 4 + int(2 in ids))
                 self.assertIn(diagnostic, result.stdout)
 
     def test_changed_or_unreadable_old_release_is_not_deleted(self):
@@ -719,15 +736,15 @@ class DualPublicationTests(unittest.TestCase):
             base=Path(tmp); staged_fixture(base)
             result,calls=replay(base,pages)
             self.assertEqual(result.returncode,0,result.stderr)
-            self.assertEqual(calls.count(LIST_RELEASES), 9)
+            self.assertEqual(calls.count(LIST_RELEASES), 13)
             pairs = list(enumerate((OLD_MX4200, OLD_MX4300, OLD_HOMEWRK, OLD_UNDERSCORE), 1))
             self.assertEqual([a for a in calls if is_delete(a)], paired_deletes(*pairs))
             for release_id, tag in pairs:
                 delete_index = calls.index(release_delete(release_id))
                 self.assertGreater(delete_index, calls.index(LIST_RELEASES))
-                self.assertEqual(calls[delete_index-4:delete_index+4],
+                self.assertEqual(calls[delete_index-4:delete_index+5],
                                  [['api', RELEASE_ENDPOINT + str(release_id)], tag_read(tag), LIST_RELEASES, MAIN,
-                                  release_delete(release_id), LIST_RELEASES, MAIN, tag_delete(tag)])
+                                  release_delete(release_id), LIST_RELEASES, LIST_RELEASES, MAIN, tag_delete(tag)])
 
     def test_missing_current_inventory_protects_both_groups(self):
         for missing in GROUPS:
@@ -761,13 +778,13 @@ class DualPublicationTests(unittest.TestCase):
                 else:
                     self.assertIn('Failed to delete release', result.stdout)
                 self.assertEqual([a for a in calls if is_delete(a)], wanted)
-                self.assertEqual(calls.count(LIST_RELEASES), 3 if mode == 'delete' else 5)
+                self.assertEqual(calls.count(LIST_RELEASES), 3 if mode == 'delete' else 6)
 
     def test_fresh_inventory_protects_reused_tag_or_invalid_snapshot(self):
         for mode, diagnostic in (
                 ('post-replacement', ''), ('post-draft', ''), ('post-prerelease', ''),
                 ('post-list-error', ''), ('post-list-malformed', 'Expecting property name'),
-                ('post-list-invalid-page', 'Inconsistent Release inventory page sizes'),
+                ('post-list-invalid-page', 'Invalid or incomplete GraphQL Release inventory pagination'),
                 ('post-list-invalid-row', 'Invalid Release inventory entry'),
                 ('post-list-peer-replaced', 'Current publication replaced in inventory'),
                 ('post-list-peer-replaced-no-ref', 'Current publication replaced in inventory')):
@@ -799,6 +816,15 @@ class DualPublicationTests(unittest.TestCase):
                 if mode.endswith('-no-ref'):
                     self.assertIn(f'Could not read the Git ref for {OLD_MX4200}', result.stdout)
 
+    def test_same_count_post_delete_inventory_drift_keeps_tag_and_stops_both_groups(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp); current = staged_fixture(base)
+            pages = [full_page([]), current[0]]
+            result, calls = replay(base, pages, 'post-list-same-count-drift')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([a for a in calls if is_delete(a)], [release_delete(2)])
+            self.assertIn('Release inventory changed before tag deletion', result.stdout)
+
     def test_main_is_rechecked_after_fresh_inventory_before_tag_deletion(self):
         for mode in ('before-tag-delete', 'tag-main-error'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
@@ -806,7 +832,7 @@ class DualPublicationTests(unittest.TestCase):
                 result, calls = replay(base, pages, mode)
                 self.assertEqual(result.returncode, int(mode == 'tag-main-error'), result.stderr)
                 self.assertEqual([a for a in calls if is_delete(a)], [release_delete(2)])
-                self.assertEqual(calls[-3:], [release_delete(2), LIST_RELEASES, MAIN])
+                self.assertEqual(calls[-4:], [release_delete(2), LIST_RELEASES, LIST_RELEASES, MAIN])
                 if mode == 'before-tag-delete':
                     self.assertIn('Obsolete build', result.stdout)
 

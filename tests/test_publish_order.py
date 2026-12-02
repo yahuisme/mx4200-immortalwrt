@@ -11,6 +11,7 @@ import test_release_safety as release
 from test_cache_workflow import ROOT
 from test_cache_helper import GH, entry
 from test_dual_publish import is_delete, official_record
+from release_inventory_fixture import GRAPHQL_STUB
 from test_record_collection import prepare, write_device_manifests_fixture
 class CachePublicationIntegrationTests(unittest.TestCase):
     def test_stage_status_gate_after_complete_cache_tail(self):
@@ -54,7 +55,8 @@ class CachePublicationIntegrationTests(unittest.TestCase):
             old = [entry(1, 'cc-v1-mx4200-arm64.old'), entry(2, 'tc-v1-mx4200-arm64-old'), entry(3, 'dl-v1-mx4200-arm64.old')]
             state.write_text(json.dumps(dict(entries=old, calls=[], reads=0,
                                              fail_reads=[2] if fault == 'readback' else [8] if fault == 'bootstrap_readback' else [])))
-            gh = GH.replace("if a == ['api', '--paginate'", r"""if a[:2] == ['api', 'repos/fixture/repo/git/ref/heads/main']:
+            gh = GH.replace("if a == ['api', '--paginate'", GRAPHQL_STUB + r"""
+if a[:2] == ['api', 'repos/fixture/repo/git/ref/heads/main']:
     p.write_text(json.dumps(s)); print(os.environ['GITHUB_SHA']); sys.exit(0)
 elif a[0] == 'api' and '/releases/tags/' in a[1]:
     slug = a[1].rsplit('/', 1)[1]
@@ -93,8 +95,8 @@ elif a[:2] == ['release', 'create']:
         assets.append(dict(name=path.name, size=len(body), state='uploaded', digest='sha256:' + hashlib.sha256(body).hexdigest()))
     rows.append(dict(id=draft_id, tag_name=tag, name=tag, html_url=url, draft=True, prerelease=False, assets=assets))
     p.write_text(json.dumps(s)); print(url); sys.exit(0)
-elif a == ['api', '--paginate', '--slurp', 'repos/fixture/repo/releases?per_page=100']:
-    p.write_text(json.dumps(s)); print(json.dumps([s['release_rows']])); sys.exit(0)
+elif a == GRAPHQL_API:
+    p.write_text(json.dumps(s)); print_inventory([s['release_rows']]); sys.exit(0)
 elif a == ['api', '--paginate'""")
             (base / 'gh').write_text(gh)
             (base / 'gh').chmod(0o755)

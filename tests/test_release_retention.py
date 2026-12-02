@@ -136,7 +136,7 @@ class ReleaseRetention(unittest.TestCase):
                 result, deleted = self.replay(pages)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(deleted, [])
-                self.assertIn('Inconsistent Release inventory page sizes', result.stderr)
+                self.assertIn('Invalid or incomplete GraphQL Release inventory pagination', result.stderr)
                 self.assertIn('retaining both groups', result.stdout)
 
     def test_missing_publication_timestamp_disables_cleanup(self):
