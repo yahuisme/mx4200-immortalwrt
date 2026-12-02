@@ -10,7 +10,7 @@ from test_cache_workflow import STEPS, step, render, render_env
 import test_release_safety as release
 from test_cache_workflow import ROOT
 from test_cache_helper import GH, entry
-from test_dual_publish import is_delete
+from test_dual_publish import is_delete, official_record
 from test_record_collection import prepare, write_device_manifests_fixture
 class CachePublicationIntegrationTests(unittest.TestCase):
     def test_stage_status_gate_after_complete_cache_tail(self):
@@ -24,7 +24,7 @@ class CachePublicationIntegrationTests(unittest.TestCase):
             self.assertNotRegex(item.get('if', ''), r'\b(always|failure|cancelled)\(')
             self.assertFalse(item.get('continue-on-error', False))
 
-    def replay(self, fault, tc_hit='false', tb_hit='false', repair='true'):
+    def replay(self, fault, tc_hit='false', tb_hit='false', repair='true', *, check_official_record=False):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             output, profiles = release.ReleaseTests().fixture(base)
@@ -38,6 +38,8 @@ class CachePublicationIntegrationTests(unittest.TestCase):
             profiles['version_code'] = 'r123-' + sha.strip()[:10]
             (base / 'build-record/source-revision.txt').write_text(profiles['version_code'] + '\n')
             (output / 'profiles.json').write_text(json.dumps(profiles))
+            if check_official_record:
+                (base / 'relabeled-official.json').write_text(json.dumps(official_record(version='25.12.1')))
             if fault == 'metadata':
                 (base / '.external-packages/provenance.json').unlink()
             if fault == 'validation':
@@ -108,14 +110,13 @@ elif a == ['api', '--paginate'""")
 make() { printf 'make %s\n' "$*" >> "$RUNNER_TEMP/bootstrap-calls"; if [ "$1" = download ]; then [ "$FAULT" != download ]; else [ "$FAULT" != compile ]; fi; }
 git() { [ "$*" = 'config --global tar.umask 0022' ]; }
 python3() {
-    if [ "${1:-}" = scripts/official_initramfs.py ]; then
-        official_download "$@"
-    elif [ "${1:-}" = /cache-scripts/bootstrap_cache.py ]; then
+    if [ "${1:-}" = /cache-scripts/bootstrap_cache.py ]; then
         printf 'bootstrap pack\n' >> "$RUNNER_TEMP/bootstrap-calls"
         [ "$FAULT" != bootstrap_pack ] || return 29
         truncate -s 100 tbarchive/bootstrap.tar.gz
     else
-        command python3 "$@"
+        if [ "${1:-}" = scripts/official_initramfs.py ]; then official_download "$@";
+        else command python3 "$@"; fi
     fi
 }
 docker_exec() {
@@ -123,6 +124,9 @@ docker_exec() {
     if [ "$1" = git ]; then
         command "$@"
     elif [ "$1" = python3 ] && [ "$2" = /cache-scripts/build_record.py ]; then
+        if [ -f relabeled-official.json ]; then
+            cp relabeled-official.json build-record/official-initramfs.json
+        fi
         python3 scripts/build_record.py "$DK_OPENWRT" build-record "${@:5}"
     elif [ "$1" = python3 ] && [ "$2" = /cache-scripts/cache.py ]; then
         [ "$FAULT" != package ] || return 17
@@ -141,10 +145,18 @@ docker_exec() {
         "$@"
     fi
 }
+docker() {
+    [ "$*" = 'stop DK' ] || return 98
+    [ "$FAULT" != builder-stop ] || { echo 'fixture: builder did not stop' >&2; return 27; }
+    if [ -f relabeled-official.json ]; then
+        cmp -s relabeled-official.json build-record/official-initramfs.json || return 97
+    fi
+    touch "$RUNNER_TEMP/builder-stopped"
+}
 sudo() {
     "$@"
 }
-export -f make docker_exec sudo python3 git official_download
+export -f make docker_exec docker sudo python3 git official_download
 '''
             subprocess.run(['python3', str(ROOT/'scripts/dlcache.py'), 'snapshot',
                             str(base/'dlcache'), str(base/'dlcache-before.json')], check=True,
@@ -193,6 +205,9 @@ export -f make docker_exec sudo python3 git official_download
                     continue
                 executed.append(name)
                 if 'run' in item:
+                    if fault == 'official-collection-fit' and name == 'Collect build record':
+                        fit = base / 'official-homewrk' / release.INITRAMFS
+                        fit.write_bytes(b'x' * fit.stat().st_size)
                     result = subprocess.run(['bash', '-e', '-c', prefix + render(item['run'], values)],
                                             cwd=base, env=dict(env, **render_env(item, values)), text=True, capture_output=True)
                     rc = result.returncode
@@ -206,6 +221,19 @@ export -f make docker_exec sudo python3 git official_download
                         inventory = json.loads(state.read_text())
                         inventory['entries'].append(entry(100+len(executed), render(item['with']['key'], values)))
                         state.write_text(json.dumps(inventory))
+                    if check_official_record and not rc and item['uses'] == 'actions/upload-artifact@v7':
+                        self.assertTrue((base / 'builder-stopped').is_file(), '\n'.join(logs))
+                        copy = base / 'build-record/official-initramfs.json'
+                        authoritative = base / 'official-homewrk/official-initramfs.json'
+                        if fault == 'official-download':
+                            self.assertFalse(copy.exists())
+                            self.assertFalse(authoritative.exists())
+                        elif fault == 'official-collection-fit':
+                            self.assertFalse(copy.exists())
+                            self.assertTrue(authoritative.exists())
+                        else:
+                            self.assertEqual(json.loads(copy.read_bytes()), official_record())
+                            self.assertEqual(copy.read_bytes(), authoritative.read_bytes())
                 outcome = 'success' if rc == 0 else 'failure'
                 outcomes[name] = outcome
                 if item.get('id'):
@@ -218,6 +246,13 @@ export -f make docker_exec sudo python3 git official_download
                         output.unlink()
                 successful = successful and (rc == 0 or item.get('continue-on-error', False))
             calls = (base / 'bootstrap-calls').read_text() if (base / 'bootstrap-calls').exists() else ''
+            if check_official_record:
+                record = official_record()
+                url = str(record['url'])
+                source_dir = url.removesuffix(str(record['source_name']))
+                self.assertEqual((base/'official-download-calls').read_text().splitlines(),
+                                 ['https://downloads.immortalwrt.org/releases/', source_dir + 'profiles.json',
+                                  source_dir + 'sha256sums', url])
             outcomes['job'] = 'cancelled' if cancelled else 'success' if successful else 'failure'
             return outcomes, executed, json.loads(state.read_text()), '\n'.join(logs) + '\n' + calls
 
@@ -257,7 +292,7 @@ export -f make docker_exec sudo python3 git official_download
                     self.assertEqual(outcomes[name] != 'skipped', wanted, log)
                 self.assertEqual(outcomes['Publish firmware and prune releases'], 'skipped', log)
 
-    def test_unverified_poison_eviction_still_compiles_and_publishes_without_exact_save(self):
+    def test_no_exact_save_still_compiles_and_publishes(self):
         outcomes, executed, inventory, log = self.replay('none', repair='false')
         self.assertIn('make tools/ccache/compile', log)
         self.assertNotIn('bootstrap pack', log)
@@ -266,6 +301,25 @@ export -f make docker_exec sudo python3 git official_download
             self.assertEqual(outcomes[name], 'skipped', log)
         self.assertIn('tc-v1-mx4200-arm64-old', {e['key'] for e in inventory['entries']})
         self.assertEqual(outcomes['Publish firmware and prune releases'], 'success', log)
+
+    def test_uploaded_official_record_is_copied_after_docker_even_on_failure(self):
+        for fault in ('none', 'compile', 'metadata', 'official-download', 'official-collection-fit'):
+            with self.subTest(fault=fault):
+                outcomes, _, _, log = self.replay(fault, repair='false', check_official_record=True)
+                self.assertEqual(outcomes['Upload build record'], 'success', log)
+                self.assertEqual(outcomes['Publish firmware and prune releases'],
+                                 'success' if fault == 'none' else 'skipped', log)
+                if fault == 'official-collection-fit':
+                    self.assertEqual(outcomes['Collect build record'], 'failure', log)
+                    self.assertIn('Official image SHA-256 mismatch', log)
+
+    def test_unstopped_builder_cannot_upload_or_publish(self):
+        outcomes, _, inventory, log = self.replay('builder-stop', repair='false', check_official_record=True)
+        self.assertEqual(outcomes['Collect build record'], 'failure', log)
+        self.assertIn('fixture: builder did not stop', log)
+        self.assertEqual(outcomes['Upload build record'], 'skipped', log)
+        self.assertEqual(outcomes['Publish firmware and prune releases'], 'skipped', log)
+        self.assertFalse(any(call[:2] == ['release', 'create'] for call in inventory['calls']), log)
 
     def test_download_failure_never_compiles_stages_or_publishes(self):
         for tc, tb in (('true', ''), ('false', 'true'), ('false', 'false')):
@@ -326,8 +380,10 @@ export -f make docker_exec sudo python3 git official_download
                 self.assertEqual(outcomes['Publish firmware and prune releases'],
                                  'failure' if fault == 'publish' else 'success' if published else 'skipped', log)
                 if fault == 'official-download':
-                    self.assertEqual(outcomes['Compile firmware'], 'success', log)
-                    self.assertEqual(outcomes['Validate and stage firmware'], 'failure', log)
+                    self.assertEqual(outcomes['Compile firmware'], 'skipped', log)
+                    self.assertEqual(outcomes['Validate and stage firmware'], 'skipped', log)
+                    self.assertEqual(outcomes['Fetch official HomeWRK FIT'], 'failure', log)
+                    self.assertNotIn('Build timing: world=', log)
                     self.assertIn('fixture download unavailable', log)
                     self.assertFalse(any(map(is_delete, inventory['calls'])), log)
                     self.assertNotIn('ModuleNotFoundError', log)

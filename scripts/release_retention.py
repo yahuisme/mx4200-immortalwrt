@@ -43,7 +43,7 @@ def valid_release(row):
             and type(row.get('draft')) is bool and type(row.get('prerelease')) is bool)
 
 
-def select(pages, mx4200, mx4300, mx4200_id, mx4300_id):
+def select(pages, mx4200, mx4300, mx4200_id, mx4300_id, deleted_id=None):
     if not isinstance(pages, list) or not pages or any(not isinstance(page, list) for page in pages):
         raise ValueError('Invalid Release inventory pages')
     # Match per_page=100 in the workflow. A premature short or empty page
@@ -60,6 +60,8 @@ def select(pages, mx4200, mx4300, mx4200_id, mx4300_id):
                 raise ValueError('Duplicate Release ID or tag across pages')
             ids.add(row['id'])
             inventory[tag] = row
+    if deleted_id in ids:
+        raise ValueError(f'Deleted Release ID still listed: {deleted_id}')
 
     current = {}
     for series, tag, verified_id in (('MX4200', mx4200, mx4200_id), ('MX4300', mx4300, mx4300_id)):
@@ -101,9 +103,9 @@ def main():
             _, release_id, tag, publication = args
             verify_candidate(json.load(sys.stdin), int(release_id), tag, publication)
         else:
-            mx4200, mx4300, mx4200_id, mx4300_id = args
+            mx4200, mx4300, mx4200_id, mx4300_id, *after_delete = args
             for release_id, tag, publication in select(json.load(sys.stdin), mx4200, mx4300,
-                                                       int(mx4200_id), int(mx4300_id)):
+                                                       int(mx4200_id), int(mx4300_id), *map(int, after_delete)):
                 print(f'{release_id}\t{tag}\t{publication}')
     except ValueError as error:
         sys.exit(str(error))

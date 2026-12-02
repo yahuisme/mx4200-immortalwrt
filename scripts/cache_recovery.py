@@ -51,32 +51,35 @@ def restore(kind, root, archive, expected, restored, outcome):
     # Cleanup is outside the archive rejection catch: permissions/programming
     # errors are not corruption and must not permit a contaminated build.
     clear_restored(kind, root)
-    hit = False
+    state = 'miss' if outcome == 'success' and not restored else 'unknown'
     try:
         if outcome == 'success' and restored and (not exact or restored == expected):
             if kind == 'toolchain':
                 candidate = toolchain.toolchain_archive.candidate(archive)
-            if candidate is None or candidate.is_symlink() or not candidate.is_file():
-                raise ValueError('missing/linked cache archive')
+            if candidate is None:
+                raise FileNotFoundError('cache archive not present')
+            if not stat.S_ISREG(candidate.lstat().st_mode):
+                raise ValueError('nonregular cache archive')
             if exact:
                 keyfile = archive / 'key'
-                if keyfile.is_symlink() or not keyfile.is_file() or candidate.is_symlink():
-                    raise ValueError('missing/linked exact cache metadata')
-                # Read only metadata here; raw restore retains its strict checks.
-                keyfile.read_text()
+                if not stat.S_ISREG(keyfile.lstat().st_mode):
+                    raise ValueError('nonregular exact cache metadata')
                 with redirect_stdout(sys.stderr):
-                    if kind == 'toolchain':
-                        if not toolchain.restore(root, archive, expected):
-                            raise ValueError('toolchain archive disappeared before restore')
-                    elif not bootstrap.restore(root, archive, expected):
-                        raise ValueError('bootstrap archive disappeared before restore')
+                    owner = toolchain if kind == 'toolchain' else bootstrap
+                    if not owner.restore(root, archive, expected):
+                        raise FileNotFoundError('cache archive disappeared before restore')
             else:
                 subprocess.run(['tar', '--gzip', '-xf', str(candidate), '-C', str(root)],
                                check=True)
-            hit = True
-    except (ValueError, EOFError, tarfile.TarError, gzip.BadGzipFile, zlib.error,
-            subprocess.CalledProcessError) as exc:
+            state = 'hit'
+    except (ValueError, EOFError, tarfile.TarError, gzip.BadGzipFile, zlib.error) as exc:
+        state = 'rejected'
         print(f'::warning::Cache restore rejected; cold {kind}: {exc}', file=sys.stderr)
+    except (FileNotFoundError, subprocess.CalledProcessError) as exc:
+        # A missing local input or a generic extraction failure does not
+        # establish that the fetched archive is bad.
+        print(f'::warning::Cache restore unverified; cold {kind}: {exc}', file=sys.stderr)
+    hit = state == 'hit'
     if not hit:
         clear_restored(kind, root)
         archive.mkdir(parents=True, exist_ok=True)
@@ -86,35 +89,32 @@ def restore(kind, root, archive, expected, restored, outcome):
             clear(path)
     print('hit=' + str(hit).lower())
     print('matched-key=' + (restored if hit else ''))
-    print('poisoned=' + str(exact and not hit and bool(restored or outcome != 'success')).lower())
+    print('state=' + state)
 
 
-def invalidate(prefix, key, poisoned):
-    """Permit repair only after exact current-ref eviction and full readback.
-
-    Never use gh's key-based deletion, which can remove other refs. Default-
-    branch fallback entries are deliberately retained on non-default branches.
-    """
-    ok = not poisoned
-    if poisoned:
+def check_save(prefix, key, state):
+    """Only a miss with a confirmed vacant current-ref key can seed the cache."""
+    ok = False
+    if state == 'miss':
         try:
             if prefix not in ('tc-v1-mx4200-arm64-', 'tb-v1-mx4200-arm64-'):
-                raise ValueError('only exact cache tiers may be invalidated')
+                raise ValueError('expected an exact cache tier')
             ref = cache_helper.validate(prefix, key)
-            before = cache_helper.inv()
-            bad = [e for e in before if e['key'] == key and e['ref'] == ref]
-            protected = {e['id'] for e in before if e not in bad}
-            for entry in bad:
-                subprocess.run(['gh', 'cache', 'delete', str(entry['id'])],
-                               check=True, stdout=sys.stderr)
-            after = cache_helper.inv()
-            if (any(e['key'] == key and e['ref'] == ref for e in after)
-                    or not protected <= {e['id'] for e in after}):
-                raise ValueError('exact eviction/protected inventory readback failed')
+            # The action can report a transport error as a miss. Inventory
+            # must confirm vacancy, regardless of the listed cache versions.
+            if any(e['key'] == key and e['ref'] == ref for e in cache_helper.inv()):
+                raise ValueError('exact key still listed after cache miss')
             ok = True
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
             with redirect_stdout(sys.stderr):
-                cache_helper.warn(f'exact repair disabled; cold build continues: {exc}')
+                cache_helper.warn(f'exact save denied; cold build continues: {exc}')
+    elif state == 'rejected':
+        # restore@v6 reports the matched key, not the served version, ref or ID.
+        # Even a sole current-ref row is ambiguous; leave eviction to maintenance.
+        print('::warning::Rejected exact cache cannot be identified; retaining caches and skipping save',
+              file=sys.stderr)
+    else:
+        print('::warning::Exact cache restore unverified; skipping save for this key', file=sys.stderr)
     print('save=' + str(ok).lower())
 
 
@@ -128,12 +128,12 @@ if __name__ == '__main__':
     unpack.add_argument('expected')
     unpack.add_argument('--restored', default='')
     unpack.add_argument('--outcome', default='success')
-    evict = commands.add_parser('invalidate')
-    evict.add_argument('prefix')
-    evict.add_argument('key')
-    evict.add_argument('--poisoned', choices=['true', 'false'], required=True)
+    save = commands.add_parser('check-save')
+    save.add_argument('prefix')
+    save.add_argument('key')
+    save.add_argument('--state', choices=['miss', 'unknown', 'rejected'], required=True)
     args = parser.parse_args()
     if args.mode == 'restore':
         restore(args.kind, args.root, args.archive, args.expected, args.restored, args.outcome)
     else:
-        invalidate(args.prefix, args.key, args.poisoned == 'true')
+        check_save(args.prefix, args.key, args.state)

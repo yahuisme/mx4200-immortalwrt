@@ -15,15 +15,21 @@ class BuildScheduleTests(unittest.TestCase):
     def setUpClass(cls):
         cls.workflow = yaml.safe_load(WORKFLOW.read_text())
 
-    def test_direct_daily_cron_at_six_hong_kong_time(self):
+    def test_direct_daily_cron_at_0630_hong_kong_time(self):
         triggers = self.workflow.get('on', self.workflow.get(True))
         self.assertEqual(triggers['schedule'], [
-            {'cron': '0 6 * * *', 'timezone': 'Asia/Hong_Kong'}])
+            {'cron': '30 6 * * *', 'timezone': 'Asia/Hong_Kong'}])
         self.assertEqual(set(triggers), {'schedule', 'workflow_dispatch'})
-        local = datetime(2026, 12, 1, 6, tzinfo=ZoneInfo('Asia/Hong_Kong'))
+        local = datetime(2026, 12, 1, 6, 30, tzinfo=ZoneInfo('Asia/Hong_Kong'))
         utc = local.astimezone(ZoneInfo('UTC'))
-        self.assertEqual((utc.month, utc.day, utc.hour, utc.minute), (11, 30, 22, 0))
-        self.assertIn('每天香港时间 06:00 自动构建', (ROOT / 'README.md').read_text())
+        self.assertEqual((utc.month, utc.day, utc.hour, utc.minute), (11, 30, 22, 30))
+
+    def test_readme_describes_daily_builds_without_a_time(self):
+        readme = (ROOT / 'README.md').read_text()
+        link = 'https://github.com/yahuisme/mx4200-immortalwrt/actions/workflows/MX4200.yml'
+        line, = (line for line in readme.splitlines() if link in line)
+        self.assertTrue(line.startswith('每日构建'), line)
+        self.assertNotRegex(line, r'\d{1,2}[:：]\d{2}')
 
     def test_build_has_no_daily_date_gate(self):
         self.assertEqual(set(self.workflow['jobs']), {'build'})

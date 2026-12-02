@@ -60,4 +60,4 @@ Aurora 主题和配置插件使用 [Aurora 项目签名的 APK](https://github.c
 
 正式固件包含四项 [ath11k 回移补丁](scripts/ath11k-patches/README.md)和一项 [ttyd 兼容补丁](https://github.com/tsl0922/ttyd/pull/1589)。HomeWRK 临时系统取自最新官方稳定版，原样发布，不加补丁。
 
-每天香港时间 06:00 自动构建四个机型，也可在 [Actions](https://github.com/yahuisme/mx4200-immortalwrt/actions/workflows/MX4200.yml) 手动运行。每组仅保留最新正式发布。
+每日构建四个机型，也可在 [Actions](https://github.com/yahuisme/mx4200-immortalwrt/actions/workflows/MX4200.yml) 手动运行。每组仅保留最新正式发布。

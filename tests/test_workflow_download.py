@@ -101,8 +101,9 @@ class DownloadWorkflowTests(unittest.TestCase):
             for item in STEPS[STEPS.index(step('Extract toolchain cache')):STEPS.index(step('Compile firmware')) + 1]:
                 # Native recovery/invalidation is exercised by test_cache_recovery;
                 # this replay starts from its effective health/save outputs.
-                if 'run' not in item or item['name'] in ('Prepare bootstrap cache key',
-                        'Invalidate rejected toolchain key', 'Invalidate rejected bootstrap key'):
+                # The independent FIT fetch is replayed in test_publish_order.
+                if ('run' not in item or item.get('id') in ('tb_inputs', 'tc_repair', 'tb_repair')
+                        or item['name'] == 'Fetch official HomeWRK FIT'):
                     continue
                 if item.get('if') and tc == 'true':
                     continue

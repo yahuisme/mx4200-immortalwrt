@@ -302,7 +302,7 @@ docker_exec() {
         self.assertFalse(upload.get('continue-on-error', False))
         self.assertEqual(step('Prepare build environment')['id'], 'environment')
         self.assertEqual(collect['if'], "${{ !cancelled() && steps.environment.outcome == 'success' }}")
-        self.assertEqual(upload['if'], "${{ !cancelled() && steps.record.outcome != 'skipped' }}")
+        self.assertEqual(upload['if'], "${{ !cancelled() && steps.record.outputs.builder_stopped == 'true' }}")
         self.assertEqual(upload['with']['retention-days'], 30)
         self.assertEqual(upload['with']['path'], 'build-record/')
         self.assertEqual(upload['with']['if-no-files-found'], 'error')

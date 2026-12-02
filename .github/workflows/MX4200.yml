@@ -3,9 +3,9 @@ name: MX4200 ImmortalWrt Builds
 on:
   workflow_dispatch:
 
-  # Daily at 06:00 Hong Kong time.
+  # Daily at 06:30 Hong Kong time.
   schedule:
-    - cron: '0 6 * * *'
+    - cron: '30 6 * * *'
       timezone: Asia/Hong_Kong
 concurrency:
   group: mx4200-build
@@ -141,10 +141,10 @@ jobs:
     - name: Extract toolchain cache
       id: tc_restore
       run: docker_exec DK python3 /cache-scripts/cache_recovery.py restore toolchain "$DK_OPENWRT" /tcarchive '${{ steps.inputs.outputs.key }}' --restored '${{ steps.tc.outputs.cache-matched-key }}' --outcome '${{ steps.tc.outcome }}' >> "$GITHUB_OUTPUT"
-    - name: Invalidate rejected toolchain key
+    - name: Check toolchain key for save
       id: tc_repair
       if: steps.tc_restore.outputs.hit != 'true'
-      run: python3 scripts/cache_recovery.py invalidate 'tc-v1-mx4200-arm64-' '${{ steps.inputs.outputs.key }}' --poisoned '${{ steps.tc_restore.outputs.poisoned }}' >> "$GITHUB_OUTPUT"
+      run: python3 scripts/cache_recovery.py check-save 'tc-v1-mx4200-arm64-' '${{ steps.inputs.outputs.key }}' --state '${{ steps.tc_restore.outputs.state }}' >> "$GITHUB_OUTPUT"
 
     - name: Prepare bootstrap cache key
       id: tb_inputs
@@ -170,10 +170,10 @@ jobs:
       env:
         BOOTSTRAP_KEY: ${{ steps.tb_inputs.outputs.key }}
       run: docker_exec DK python3 /cache-scripts/cache_recovery.py restore bootstrap "$DK_OPENWRT" /tbarchive "$BOOTSTRAP_KEY" --restored '${{ steps.tb.outputs.cache-matched-key }}' --outcome '${{ steps.tb.outcome }}' >> "$GITHUB_OUTPUT"
-    - name: Invalidate rejected bootstrap key
+    - name: Check bootstrap key for save
       id: tb_repair
       if: steps.tc_restore.outputs.hit != 'true' && steps.tb_restore.outputs.hit != 'true'
-      run: python3 scripts/cache_recovery.py invalidate 'tb-v1-mx4200-arm64-' '${{ steps.tb_inputs.outputs.key }}' --poisoned '${{ steps.tb_restore.outputs.poisoned }}' >> "$GITHUB_OUTPUT"
+      run: python3 scripts/cache_recovery.py check-save 'tb-v1-mx4200-arm64-' '${{ steps.tb_inputs.outputs.key }}' --state '${{ steps.tb_restore.outputs.state }}' >> "$GITHUB_OUTPUT"
 
     - name: Download sources
       id: download
@@ -212,6 +212,12 @@ jobs:
           fi
         fi
         printf 'matched-key=%s\n' "$matched" >> "$GITHUB_OUTPUT"
+
+    - name: Fetch official HomeWRK FIT
+      run: |
+        # Keep both authoritative inputs outside the Docker bind mounts.
+        official="$RUNNER_TEMP/official-homewrk"
+        python3 scripts/official_initramfs.py "$official" --record "$official/official-initramfs.json"
 
     - name: Compile firmware
       env:
@@ -275,8 +281,11 @@ jobs:
         CHECKOUT_SHA=$(docker_exec DK git -C "$DK_OPENWRT" rev-parse --verify HEAD)
         [[ "$SOURCE_SHA" = "$CHECKOUT_SHA" ]] || { echo '::error::Snapshot source SHA does not match checkout'; exit 1; }
         python3 scripts/release_images.py stage openwrt_bin/targets firmware
-        python3 scripts/official_initramfs.py firmware/mx4300-homewrk --record build-record/official-initramfs.json
-        OFFICIAL_VERSION=$(jq -er .version build-record/official-initramfs.json)
+        FIT=immortalwrt-qualcommax-ipq807x-linksys_homewrk-initramfs-uImage.itb
+        official="$RUNNER_TEMP/official-homewrk"
+        cp -P -- "$official/$FIT" "firmware/mx4300-homewrk/$FIT"
+        python3 scripts/official_initramfs.py "firmware/mx4300-homewrk/$FIT" --verify --record "$official/official-initramfs.json"
+        OFFICIAL_VERSION=$(jq -er .version "$official/official-initramfs.json")
         for GROUP in mx4200 mx4300-homewrk; do
           case "$GROUP" in
             mx4200)
@@ -397,12 +406,28 @@ jobs:
         printf 'repository=%s\nworkflow_sha=%s\nrun_id=%s\nrun_attempt=%s\nrunner_os=%s\nrunner_arch=%s\nimage_id=%s\nbuilder_fingerprint=%s\n' \
           "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
           "$RUNNER_OS" "$RUNNER_ARCH" "$IMAGE_ID" "$BUILDER_FINGERPRINT" > build-record/environment.txt
-        docker_exec DK python3 /cache-scripts/build_record.py "$DK_OPENWRT" /build-record --require-device-manifests > build-record/collection.log 2>&1 || { cat build-record/collection.log; exit 1; }
+        collection_status=0
+        docker_exec DK python3 /cache-scripts/build_record.py "$DK_OPENWRT" /build-record --require-device-manifests > build-record/collection.log 2>&1 || collection_status=$?
+        # Nothing after collection needs Docker. Stop the only container
+        # with a writable mount before copying provenance or uploading records.
+        docker stop DK
+        printf 'builder_stopped=true\n' >> "$GITHUB_OUTPUT"
+        if [ "$collection_status" != 0 ]; then cat build-record/collection.log; fi
+        # Preserve verified FIT provenance even if world or collection failed.
+        official="$RUNNER_TEMP/official-homewrk"
+        official_record="$official/official-initramfs.json"
+        rm -f -- build-record/official-initramfs.json
+        if [ -e "$official_record" ] || [ -L "$official_record" ]; then
+          FIT=immortalwrt-qualcommax-ipq807x-linksys_homewrk-initramfs-uImage.itb
+          python3 scripts/official_initramfs.py "$official/$FIT" --verify --record "$official_record" > /dev/null
+          cp -- "$official_record" build-record/official-initramfs.json
+        fi
+        [ "$collection_status" = 0 ] || exit "$collection_status"
         [[ "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ && "$BUILDER_FINGERPRINT" =~ ^[0-9a-f]{64}$ ]]
 
     - name: Upload build record
       id: record_upload
-      if: ${{ !cancelled() && steps.record.outcome != 'skipped' }}
+      if: ${{ !cancelled() && steps.record.outputs.builder_stopped == 'true' }}
       uses: actions/upload-artifact@v7
       with:
         name: build-record-${{ github.run_id }}-${{ github.run_attempt }}
@@ -429,10 +454,16 @@ jobs:
         current_main
         # Validate BOTH local groups before any Release mutation. Metadata stays
         # in Actions artifacts; verify the unchanged official RAM FIT separately.
+        official_record="$RUNNER_TEMP/official-homewrk/official-initramfs.json"
+        copy=build-record/official-initramfs.json
+        if [[ ! -f "$copy" || -L "$copy" ]] || ! cmp -s -- "$official_record" "$copy"; then
+          echo '::error::Official build-record copy differs from runner metadata' >&2
+          exit 1
+        fi
         proof=$(mktemp -d)
         trap 'rm -rf -- "$proof"' EXIT
         inventory="$proof/inventory.json"
-        python3 - "$inventory" <<'PY'
+        python3 - "$inventory" "$official_record" <<'PY'
         import hashlib
         import json
         from pathlib import Path
@@ -441,7 +472,7 @@ jobs:
         from scripts.build_profile import load
         from scripts.official_initramfs import load_record, verify
         profile = load(Path('user/default'))
-        official = load_record('build-record/official-initramfs.json')
+        official = load_record(sys.argv[2])
         if (profile['external_images'] != [official['name']]
                 or official['name'] not in profile['release_groups'][official['group']]['images']):
             raise ValueError('Official image must belong to its declared release group')
@@ -569,11 +600,11 @@ jobs:
         # Plan retention for both verified groups from the same inventory.
         select_old_releases() {
           python3 scripts/release_retention.py "${tags[mx4200]}" "${tags[mx4300-homewrk]}" \
-            "${release_ids[mx4200]}" "${release_ids[mx4300-homewrk]}"
+            "${release_ids[mx4200]}" "${release_ids[mx4300-homewrk]}" "$@"
         }
         refresh_releases() {
           releases=$(gh api --paginate --slurp "$release_inventory") &&
-            eligible=$(select_old_releases <<< "$releases")
+            eligible=$(select_old_releases "$@" <<< "$releases")
         }
         current_main
         if refresh_releases; then
@@ -606,9 +637,9 @@ jobs:
               echo "::warning::Failed to delete release $tag (ID $id)"
               continue
             fi
-            # Check every Release, including drafts and prereleases. The lease
-            # protects ref changes, not concurrent Release writes or same-SHA reuse.
-            if ! refresh_releases ||
+            # A still-listed ID under any tag contradicts DELETE; a different
+            # ID reusing this tag only protects this ref. Neither check is atomic.
+            if ! refresh_releases "$id" ||
               ! tag_unused=$(jq -r --arg tag "$tag" 'all(.[][]; .tag_name != $tag)' <<< "$releases"); then
               echo "::warning::Release inventory unavailable or inconsistent; retaining tag $tag and stopping cleanup for both groups"
               break

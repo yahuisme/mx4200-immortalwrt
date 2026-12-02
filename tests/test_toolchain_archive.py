@@ -60,7 +60,7 @@ class ToolchainArchiveTests(unittest.TestCase):
                     extract.assert_not_called()
                 result = self.cli()
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout, 'hit=false\nmatched-key=\npoisoned=true\n')
+                self.assertEqual(result.stdout, 'hit=false\nmatched-key=\nstate=rejected\n')
                 self.assertIn('mismatched toolchain artifact roots', result.stderr)
                 self.assertEqual(list(self.root.iterdir()), [])
                 self.assertEqual(list(self.archive.iterdir()), [])
@@ -74,7 +74,7 @@ class ToolchainArchiveTests(unittest.TestCase):
                 self.archive_entries([entry])
                 result = self.cli()
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout, 'hit=false\nmatched-key=\npoisoned=true\n')
+                self.assertEqual(result.stdout, 'hit=false\nmatched-key=\nstate=rejected\n')
                 self.assertIn('incomplete toolchain artifact set', result.stderr)
                 self.assertEqual(list(self.root.iterdir()), [])
                 self.assertEqual(list(self.archive.iterdir()), [])
@@ -83,11 +83,11 @@ class ToolchainArchiveTests(unittest.TestCase):
         roots = tuple(f'{base}/toolchain-{generation}' for base in ('build_dir', 'staging_dir')
                       for generation in ('a', 'b'))
         self.archive_entries(roots=roots)
-        self.assertEqual(self.cli().stdout, 'hit=true\nmatched-key=matched\npoisoned=false\n')
+        self.assertEqual(self.cli().stdout, 'hit=true\nmatched-key=matched\nstate=hit\n')
         cache.pack(self.root, self.archive, 'toolchain', 'matched')
         result = self.cli()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, 'hit=true\nmatched-key=matched\npoisoned=false\n')
+        self.assertEqual(result.stdout, 'hit=true\nmatched-key=matched\nstate=hit\n')
         self.assertTrue(all((self.root / name).is_dir() for name in roots))
 
     def test_pack_rejects_mismatched_extra_and_nondirectory_roots_before_tar(self):
@@ -136,14 +136,14 @@ class ToolchainArchiveTests(unittest.TestCase):
             with contextlib.redirect_stdout(output):
                 cache_recovery.restore('toolchain', self.root, self.archive, 'matched', 'matched', 'success')
             extract.assert_called_once()
-        self.assertEqual(output.getvalue(), 'hit=false\nmatched-key=\npoisoned=true\n')
+        self.assertEqual(output.getvalue(), 'hit=false\nmatched-key=\nstate=rejected\n')
         self.assertEqual(list(self.root.iterdir()), [])
         self.assertEqual(list(self.archive.iterdir()), [])
 
     def test_restore_reports_distinct_archive_phases(self):
         self.archive_entries()
         result = self.cli()
-        self.assertEqual(result.stdout, 'hit=true\nmatched-key=matched\npoisoned=false\n', result.stderr)
+        self.assertEqual(result.stdout, 'hit=true\nmatched-key=matched\nstate=hit\n', result.stderr)
         self.assertRegex(result.stderr, r'Toolchain archive timing: format=gzip validate=\d+\.\d+s extract=\d+\.\d+s')
 
     def test_missing_snapshot_at_restore_is_not_an_effective_hit(self):
@@ -162,8 +162,8 @@ class ToolchainArchiveTests(unittest.TestCase):
                 redirect_stdout(outputs), redirect_stderr(diagnostics):
             cache_recovery.restore('toolchain', self.root, self.archive, 'matched', 'matched', 'success')
         owner.assert_called_once()
-        self.assertEqual(outputs.getvalue(), 'hit=false\nmatched-key=\npoisoned=true\n')
-        self.assertIn('Cache restore rejected; cold toolchain', diagnostics.getvalue())
+        self.assertEqual(outputs.getvalue(), 'hit=false\nmatched-key=\nstate=unknown\n')
+        self.assertIn('Cache restore unverified; cold toolchain', diagnostics.getvalue())
         self.assertEqual(list(self.root.iterdir()), [])
         self.assertEqual(list(self.archive.iterdir()), [])
 
@@ -181,7 +181,7 @@ class ToolchainArchiveTests(unittest.TestCase):
                     extract.assert_not_called()
                 result = self.cli()
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout, 'hit=false\nmatched-key=\npoisoned=true\n')
+                self.assertEqual(result.stdout, 'hit=false\nmatched-key=\nstate=rejected\n')
                 self.assertEqual(list(self.root.iterdir()), [])
                 self.assertEqual(list(self.archive.iterdir()), [])
 
@@ -200,7 +200,7 @@ class ToolchainArchiveTests(unittest.TestCase):
         self.assertIn('format=zstd', restored.stderr)
         legacy.write_bytes(data)
         rejected = self.cli()
-        self.assertIn('poisoned=true\n', rejected.stdout)
+        self.assertIn('state=rejected\n', rejected.stdout)
         self.assertIn('ambiguous or nonregular toolchain archive', rejected.stderr)
         self.assertFalse((self.root / 'build_dir').exists())
         self.assertEqual(list(self.archive.iterdir()), [])
@@ -213,7 +213,7 @@ class ToolchainArchiveTests(unittest.TestCase):
         result = self.cli()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / '.config').read_text(), 'original')
-        self.assertEqual(result.stdout, 'hit=false\nmatched-key=\npoisoned=true\n')
+        self.assertEqual(result.stdout, 'hit=false\nmatched-key=\nstate=rejected\n')
         self.assertFalse((self.root / 'staging_dir').exists())
         self.assertEqual(list(self.archive.iterdir()), [])
 
@@ -252,7 +252,7 @@ class ToolchainArchiveTests(unittest.TestCase):
                 self.archive_entries(entries)
                 result = self.cli()
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout, 'hit=false\nmatched-key=\npoisoned=true\n')
+                self.assertEqual(result.stdout, 'hit=false\nmatched-key=\nstate=rejected\n')
                 self.assertEqual((self.root / '.config').read_text(), 'original')
                 self.assertFalse((self.root / 'build_dir').exists())
                 self.assertFalse((self.root / 'staging_dir').exists())
@@ -276,7 +276,7 @@ class ToolchainArchiveTests(unittest.TestCase):
         ])
         result = self.cli()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, 'hit=true\nmatched-key=matched\npoisoned=false\n')
+        self.assertEqual(result.stdout, 'hit=true\nmatched-key=matched\nstate=hit\n')
         self.assertEqual((self.root / 'staging_dir/toolchain-test/link').read_bytes(), b'x')
         self.assertEqual((self.root / 'build_dir/toolchain-test/hard').stat().st_ino,
                          (self.root / 'build_dir/toolchain-test/data').stat().st_ino)
@@ -289,7 +289,7 @@ class ToolchainArchiveTests(unittest.TestCase):
         script.write_text('#!/bin/sh\nexit 0\n')
         script.chmod(0o755)
         self.archive_entries()
-        self.assertEqual(self.cli().stdout, 'hit=true\nmatched-key=matched\npoisoned=false\n')
+        self.assertEqual(self.cli().stdout, 'hit=true\nmatched-key=matched\nstate=hit\n')
         link = self.root / 'build_dir/host/gmp-6.3.0/config.rpath'
         link.parent.mkdir()
         subprocess.run(['ln', '-s', str(script), str(link)], check=True)
@@ -304,7 +304,7 @@ class ToolchainArchiveTests(unittest.TestCase):
             self.assertEqual(member.linkname, str(script))
         restored = self.cli()
         self.assertEqual(restored.returncode, 0, restored.stderr)
-        self.assertEqual(restored.stdout, 'hit=true\nmatched-key=matched\npoisoned=false\n')
+        self.assertEqual(restored.stdout, 'hit=true\nmatched-key=matched\nstate=hit\n')
         self.assertTrue(link.is_symlink())
         self.assertEqual(link.read_bytes(), script.read_bytes())
 
@@ -335,7 +335,7 @@ class ToolchainArchiveTests(unittest.TestCase):
                 self.archive_entries([self.member(name, tarfile.SYMTYPE, target)])
                 result = self.cli()
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout, 'hit=false\nmatched-key=\npoisoned=true\n')
+                self.assertEqual(result.stdout, 'hit=false\nmatched-key=\nstate=rejected\n')
                 self.assertFalse((self.root / 'build_dir').exists())
                 self.assertEqual(list(self.archive.iterdir()), [])
 
@@ -343,5 +343,5 @@ class ToolchainArchiveTests(unittest.TestCase):
         self.archive_entries()
         result = self.cli()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, 'hit=true\nmatched-key=matched\npoisoned=false\n')
+        self.assertEqual(result.stdout, 'hit=true\nmatched-key=matched\nstate=hit\n')
         self.assertEqual((self.root / 'staging_dir/host/bin/ccache').read_bytes(), b'ok')

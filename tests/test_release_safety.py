@@ -13,20 +13,38 @@ from test_dual_publish import INITRAMFS, official_record, profile_fixture
 
 OFFICIAL_DOWNLOAD_BOUNDARY = r'''
 official_download() {
-    [ "${FAULT:-}" != official-download ] || { echo 'fixture download unavailable' >&2; return 31; }
     command python3 - "$@" <<'PY'
-import json, sys
+import io, json, os, sys
 from pathlib import Path
-assert sys.argv[1:] == ['scripts/official_initramfs.py', 'firmware/mx4300-homewrk', '--record', 'build-record/official-initramfs.json']
-destination = Path(sys.argv[2])
-assert len(list(Path('firmware/mx4200').glob('*.bin'))) == 4
-assert len([p for p in destination.iterdir() if p.suffix in ('.bin', '.ubi')]) == 4
-record = Path('fixture-official.json').read_bytes()
-(destination / json.loads(record)['name']).write_bytes(b'fixture image')
-Path(sys.argv[4]).write_bytes(record)
-with Path('official-download-calls').open('a') as calls:
-    calls.write('download\n')
+from urllib.error import HTTPError
+from unittest.mock import patch
+from scripts import official_initramfs as official
+
+record = json.loads(Path('fixture-official.json').read_text())
+base = record['url'].removesuffix(record['source_name'])
+pages = {official.RELEASES: f'<a href="25.12.1/">older</a><a href="{record["version"]}/">latest</a>'.encode(),
+         base + 'profiles.json': json.dumps(dict(target=record['target'], version_number=record['version'],
+             profiles={'linksys_homewrk': {'images': [dict(type='kernel', filesystem='initramfs',
+                 name=record['source_name'], size=record['size'], sha256=record['sha256'])]}})).encode(),
+         base + 'sha256sums': f'{record["sha256"]} *{record["source_name"]}\n'.encode(),
+         record['url']: b'fixture image'}
+
+def fetch(url, **kwargs):
+    with Path('official-download-calls').open('a') as calls:
+        calls.write(url + '\n')
+    if url == record['url'] and os.environ.get('FAULT') == 'official-download':
+        raise HTTPError(url, 404, 'fixture download unavailable', None, None)
+    return io.BytesIO(pages[url])
+
+sys.argv = sys.argv[1:]
+with patch('urllib.request.urlopen', side_effect=fetch):
+    official.main()
 PY
+}
+
+python3() {
+    if [ "${1:-}" = scripts/official_initramfs.py ]; then official_download "$@";
+    else command python3 "$@"; fi
 }
 '''
 
@@ -36,10 +54,9 @@ class ReleaseTests(unittest.TestCase):
         workflow = '\n'.join(item.get('run', '') for item in STEPS)
         self.assertNotIn('build_ramboot.sh', workflow)
         self.assertNotIn('stage_ramboot.py', workflow)
+        self.assertLess(STEPS.index(step('Fetch official HomeWRK FIT')), STEPS.index(step('Compile firmware')))
         body = step('Validate and stage firmware')['run']
-        download = ('python3 scripts/official_initramfs.py firmware/mx4300-homewrk '
-                    '--record build-record/official-initramfs.json')
-        self.assertLess(body.index('release_images.py stage'), body.index(download))
+        self.assertIn('--verify --record "$official/official-initramfs.json"', body)
         self.assertIn('refs/heads/master', body)
 
     def fixture(self, base):
@@ -75,17 +92,18 @@ class ReleaseTests(unittest.TestCase):
         (output/'profiles.json').write_text(json.dumps(data))
         return output,data
 
-    def stage(self,base,fault='none'):
+    def fetch(self, base, fault='none'):
+        return subprocess.run(['bash', '-e', '-c', OFFICIAL_DOWNLOAD_BOUNDARY + step('Fetch official HomeWRK FIT')['run']],
+                              cwd=base, env=dict(os.environ, RUNNER_TEMP=str(base), FAULT=fault),
+                              text=True, capture_output=True)
+
+    def stage(self,base):
         prefix=OFFICIAL_DOWNLOAD_BOUNDARY + '''
 sudo() { "$@"; }
 docker_exec() { shift; "$@"; }
-python3() {
-    if [ "${1:-}" = scripts/official_initramfs.py ]; then official_download "$@";
-    else command python3 "$@"; fi
-}
 '''
         return subprocess.run(['bash','-e','-c',prefix+step('Validate and stage firmware')['run']],
-                              cwd=base,env=dict(os.environ,DK_OPENWRT=str(base),DK_BIN=str(base/'openwrt_bin'),FAULT=fault),text=True,capture_output=True)
+                              cwd=base,env=dict(os.environ,DK_OPENWRT=str(base),DK_BIN=str(base/'openwrt_bin'),RUNNER_TEMP=str(base)),text=True,capture_output=True)
 
     def test_complete_stage_and_bad_image_configuration_matrix(self):
         cases=('valid','missing','empty','extra','wrong-device','wrong-prefix','symlink',
@@ -112,6 +130,12 @@ python3() {
                 if case=='missing-default': config=config.replace('CONFIG_PACKAGE_fixture-driver=m','')
                 (base/'.config').write_text(config)
                 (out/'profiles.json').write_text(json.dumps(data))
+                official = base/'official-homewrk/official-initramfs.json'
+                record_bytes = None
+                if case == 'valid':
+                    fetched = self.fetch(base)
+                    self.assertEqual(fetched.returncode, 0, fetched.stderr)
+                    record_bytes = official.read_bytes()
                 result=self.stage(base)
                 self.assertEqual(result.returncode==0,case=='valid',result.stderr)
                 if case=='valid':
@@ -146,11 +170,16 @@ python3() {
                                   '从 U 盘启动官方 ImmortalWrt 25.12.2 稳定版的 `initramfs-uImage.itb`。两者再用 LuCI 刷 `sysupgrade.bin`。',
                                   notes.splitlines())
                     from scripts.official_initramfs import load_record, verify
-                    record = load_record(base/'build-record/official-initramfs.json')
+                    record = load_record(official)
                     self.assertEqual(record, official_record())
+                    self.assertEqual(official.read_bytes(), record_bytes)
+                    self.assertFalse((base/'build-record/official-initramfs.json').exists())
                     verify(base/'firmware/mx4300-homewrk'/INITRAMFS, record)
                     self.assertFalse((out/INITRAMFS).exists())
-                    self.assertEqual((base/'official-download-calls').read_text().splitlines(), ['download'])
+                    source_dir = record['url'].removesuffix(record['source_name'])
+                    self.assertEqual((base/'official-download-calls').read_text().splitlines(),
+                                     ['https://downloads.immortalwrt.org/releases/', source_dir + 'profiles.json',
+                                      source_dir + 'sha256sums', record['url']])
                     notes=(base/'firmware/mx4200/release-notes.md').read_text()
                     self.assertIn('- 首次安装：原厂后台刷 `factory.bin`，再用 LuCI 刷 `sysupgrade.bin`。', notes.splitlines())
                     self.assertNotIn('`factory.ubi`',notes)
@@ -177,7 +206,7 @@ python3() {
                 self.assertNotEqual(result.returncode,0,result.stderr)
                 self.assertFalse((base/'firmware').exists())
 
-    def test_snapshot_identity_failure_blocks_download_and_release(self):
+    def test_snapshot_identity_failure_blocks_staging_and_release(self):
         for fault in ('profile-version', 'source-ref', 'source-sha', 'other-commit', 'wrong-revision-suffix'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
@@ -211,16 +240,47 @@ python3() {
                 self.assertFalse((base/'official-download-calls').exists())
                 self.assertFalse(list((base / 'firmware').glob('*/version.txt')))
 
-    def test_official_download_failure_blocks_release_identity(self):
+    def test_official_download_failure_leaves_no_frozen_image_or_record(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             self.fixture(base)
-            result = self.stage(base, 'official-download')
-            self.assertEqual(result.returncode, 31, result.stdout + result.stderr)
+            result = self.fetch(base, 'official-download')
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertIn('fixture download unavailable', result.stderr)
-            self.assertFalse((base/'firmware/mx4300-homewrk'/INITRAMFS).exists())
+            self.assertFalse((base/'official-homewrk'/INITRAMFS).exists())
+            self.assertFalse((base/'official-homewrk/official-initramfs.json').exists())
             self.assertFalse((base/'build-record/official-initramfs.json').exists())
+
+    def test_stage_rejects_modified_frozen_bytes_without_refetch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            self.fixture(base)
+            fetched = self.fetch(base)
+            self.assertEqual(fetched.returncode, 0, fetched.stderr)
+            calls = (base/'official-download-calls').read_bytes()
+            fit = base/'official-homewrk'/INITRAMFS
+            fit.write_bytes(b'x' * fit.stat().st_size)
+            result = self.stage(base)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Official image SHA-256 mismatch', result.stderr)
+            self.assertEqual((base/'official-download-calls').read_bytes(), calls)
             self.assertFalse(list((base/'firmware').glob('*/version.txt')))
+
+    def test_stage_ignores_coherently_relabeled_writable_record_without_refetch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            self.fixture(base)
+            fetched = self.fetch(base)
+            self.assertEqual(fetched.returncode, 0, fetched.stderr)
+            calls = (base/'official-download-calls').read_bytes()
+            relabeled = json.dumps(official_record(version='25.12.1'))
+            (base/'build-record/official-initramfs.json').write_text(relabeled)
+            result = self.stage(base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            notes = (base/'firmware/mx4300-homewrk/release-notes.md').read_text()
+            self.assertIn('ImmortalWrt 25.12.2 稳定版', notes)
+            self.assertNotIn('25.12.1', notes)
+            self.assertEqual((base/'official-download-calls').read_bytes(), calls)
 
     def test_zero_or_mismatched_metadata_revision_never_gets_release_identity(self):
         for case in ('zero', 'mismatched', 'missing-record'):

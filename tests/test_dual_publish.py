@@ -127,7 +127,8 @@ if a[0] == 'api' and '/git/ref/tags/' in a[1]:
         tag = a[1].split('/git/ref/tags/')[1]
         if tag == old_tag and mode == 'old-bad-ref': print('0'*39); sys.exit(0)
         print(hashlib.sha1(tag.encode()).hexdigest())
-        sys.exit(31 if tag == old_tag and mode in ('old-ref-error', 'post-list-peer-replaced-no-ref') else 0)
+        sys.exit(31 if tag == old_tag and mode in ('old-ref-error', 'post-list-peer-replaced-no-ref',
+                                                  'post-id-renamed-no-ref') else 0)
     tag = a[1].split('/git/ref/tags/')[1]
     assert a[2:] in ([], ['--include'])
     if mode in ('tag-ref','tag-ref-error'): sys.exit(29)
@@ -223,6 +224,11 @@ if a[:3] == ['api', '--method', 'DELETE'] and a[3].startswith(endpoint):
         rows.append(dict(removed, id=1000000, draft=mode == 'post-draft',
                          prerelease=mode == 'post-prerelease',
                          published_at=None if mode == 'post-draft' else removed['published_at']))
+    if release_id == 2 and mode.startswith('post-id-'):
+        # Simulate an inconsistent read after successful DELETE. The still-listed
+        # ID is on the final page, even when its tag no longer fits either group.
+        rows.append(dict(removed, tag_name=removed['tag_name'] if mode == 'post-id-same-tag'
+                         else 'Renamed-old-release'))
     (root/'rows').write_text(json.dumps([rows[i:i+100] for i in range(0, len(rows), 100)]))
     (root/'last-deleted').write_text(str(release_id))
     sys.exit(0)
@@ -302,8 +308,7 @@ def profile_fixture(base):
 
 
 
-def official_record(data=b'fixture image'):
-    version = '25.12.2'
+def official_record(data=b'fixture image', *, version='25.12.2'):
     source = INITRAMFS.replace('immortalwrt-', f'immortalwrt-{version}-', 1)
     return dict(version=version, name=INITRAMFS, source_name=source, target='qualcommax/ipq807x',
                 group='mx4300-homewrk', size=len(data), sha256=hashlib.sha256(data).hexdigest(),
@@ -329,7 +334,11 @@ def staged_fixture(base):
         rows.extend([row(tag, position), row(OLD_MX4200 if group == 'mx4200' else OLD_MX4300, position + 1)])
     record = base/'build-record'
     record.mkdir()
-    (record/'official-initramfs.json').write_text(json.dumps(official_record()))
+    official = base/'official-homewrk'
+    official.mkdir()
+    evidence = json.dumps(official_record())
+    (official/'official-initramfs.json').write_text(evidence)
+    (record/'official-initramfs.json').write_text(evidence)
     images = [dict(name=p.name, size=p.stat().st_size,
                    digest='sha256:' + hashlib.sha256(p.read_bytes()).hexdigest())
               for p in (base/'firmware').glob('*/*') if p.suffix in ('.bin', '.ubi')]
@@ -354,6 +363,7 @@ def replay(base, pages, mode='fresh', *, sha='a'*40, git_env=None):
     result = subprocess.run(['bash','-e','-c',step('Publish firmware and prune releases')['run']],
         cwd=base, env=dict(os.environ, PATH=str(base)+':'+os.environ['PATH'], STUB_ROOT=str(base),
                           CASE=mode, GITHUB_SHA=sha, GITHUB_REPOSITORY='fixture/repo', GH_TOKEN='fixture-release-token',
+                          RUNNER_TEMP=str(base),
                           FIXTURE_RELEASE_IDS=json.dumps(RELEASE_IDS), FIXTURE_OLD_MX4200=OLD_MX4200,
                           FIXTURE_TAGS=json.dumps({g: d + TAG_SUFFIX for g, d in GROUPS.items()}), **(git_env or {})),
         text=True, capture_output=True)
@@ -636,6 +646,15 @@ class DualPublicationTests(unittest.TestCase):
 
                 self.assertNotIn('ModuleNotFoundError', result.stderr)
 
+    def test_coherent_official_record_relabel_blocks_both_publications(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp); pages = staged_fixture(base)
+            (base/'build-record/official-initramfs.json').write_text(json.dumps(official_record(version='25.12.1')))
+            result, calls = replay(base, pages)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('Official build-record copy differs from runner metadata', result.stderr)
+            self.assertEqual(calls, [MAIN])
+
     def test_unexpected_initramfs_rejected_before_any_mutation(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp); pages = staged_fixture(base)
@@ -764,6 +783,20 @@ class DualPublicationTests(unittest.TestCase):
                               'stopping cleanup for both groups', result.stdout)
                 if diagnostic:
                     self.assertIn(diagnostic, result.stderr)
+
+    def test_deleted_id_still_listed_stops_both_groups_and_preserves_refs(self):
+        for mode in ('post-id-same-tag', 'post-id-renamed', 'post-id-renamed-no-ref'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp); pages = staged_fixture(base)
+                pages = [full_page(pages[0]), [row('Other-final', 3000)]]
+                result, calls = replay(base, pages, mode)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual([a for a in calls if is_delete(a)], [release_delete(2)])
+                self.assertEqual(calls[-2:], [release_delete(2), LIST_RELEASES])
+                self.assertIn('Deleted Release ID still listed: 2', result.stderr)
+                self.assertIn('stopping cleanup for both groups', result.stdout)
+                if mode.endswith('-no-ref'):
+                    self.assertIn(f'Could not read the Git ref for {OLD_MX4200}', result.stdout)
 
     def test_main_is_rechecked_after_fresh_inventory_before_tag_deletion(self):
         for mode in ('before-tag-delete', 'tag-main-error'):

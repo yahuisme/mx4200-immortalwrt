@@ -1,6 +1,7 @@
 """Recovery exercises native tar and production CLIs, never firmware compilation."""
 import gzip
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -45,7 +46,8 @@ class RecoveryTests(unittest.TestCase):
                     result = self.cli(kind, outcome='failure' if failure == 'action' else 'success')
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn('hit=false\n', result.stdout)
-                    self.assertIn('poisoned=true\n', result.stdout)
+                    state = 'unknown' if failure in ('missing', 'action') else 'rejected'
+                    self.assertIn(f'state={state}\n', result.stdout)
                     self.assertFalse((self.root / 'build_dir/host').exists())
                     self.assertFalse((self.root / 'staging_dir/host').exists())
                     self.assertEqual(list(self.archive.iterdir()), [])
@@ -68,8 +70,8 @@ class RecoveryTests(unittest.TestCase):
                 redirect_stdout(outputs), redirect_stderr(diagnostics):
             cache_recovery.restore('bootstrap', self.root, self.archive, 'matched', 'matched', 'success')
         owner.assert_called_once()
-        self.assertEqual(outputs.getvalue(), 'hit=false\nmatched-key=\npoisoned=true\n')
-        self.assertIn('Cache restore rejected; cold bootstrap', diagnostics.getvalue())
+        self.assertEqual(outputs.getvalue(), 'hit=false\nmatched-key=\nstate=unknown\n')
+        self.assertIn('Cache restore unverified; cold bootstrap', diagnostics.getvalue())
         self.assertEqual(list(self.root.iterdir()), [])
         self.assertEqual(list(self.archive.iterdir()), [])
 
@@ -98,7 +100,7 @@ class RecoveryTests(unittest.TestCase):
                 result = self.cli(kind)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn('hit=true\n', result.stdout)
-                self.assertIn('poisoned=false\n', result.stdout)
+                self.assertIn('state=hit\n', result.stdout)
                 self.assertTrue((self.root / 'staging_dir/toolchain-test/keep').exists())
                 result = self.cli(kind, restored='')
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -126,7 +128,7 @@ class RecoveryTests(unittest.TestCase):
                 (self.archive / 'key').write_text('matched\n')
                 result = self.cli(kind)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout, 'hit=false\nmatched-key=\npoisoned=true\n')
+                self.assertEqual(result.stdout, 'hit=false\nmatched-key=\nstate=rejected\n')
                 self.assertIn('ccache', result.stderr)
                 self.assertFalse((self.root / 'staging_dir/host').exists())
                 self.assertEqual(list(self.archive.iterdir()), [])
@@ -142,7 +144,7 @@ class RecoveryTests(unittest.TestCase):
                 str(self.root), str(self.archive), 'matched']
         result = subprocess.run(pack, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.cli('toolchain').stdout, 'hit=true\nmatched-key=matched\npoisoned=false\n')
+        self.assertEqual(self.cli('toolchain').stdout, 'hit=true\nmatched-key=matched\nstate=hit\n')
 
         for bad in ('empty', 'nonexecutable', 'missing', 'directory', 'symlink'):
             with self.subTest(bad=bad):
@@ -197,7 +199,6 @@ class RecoveryTests(unittest.TestCase):
                 self.assertFalse((self.archive / 'key').exists())
 
     def fake_gh(self, entries, failure=''):
-        import json
         bindir = self.base / 'bin'
         bindir.mkdir(exist_ok=True)
         state = self.base / 'inventory.json'
@@ -212,9 +213,7 @@ if sys.argv[1] == 'api':
     print(json.dumps([{'total_count': total, 'actions_caches': e}]))
 elif sys.argv[1:3] == ['cache', 'delete']:
     with open(os.environ['DELETE_LOG'], 'a') as f: f.write(sys.argv[3] + '\\n')
-    if os.environ.get('FAILURE') == 'delete': sys.exit(1)
-    if os.environ.get('FAILURE') != 'readback':
-        p.write_text(json.dumps([x for x in e if str(x['id']) != sys.argv[3]]))
+    sys.exit(1)  # Any delete attempt is unexpected and is never forwarded.
 else: sys.exit(99)
 ''')
         gh.chmod(0o755)
@@ -222,31 +221,6 @@ else: sys.exit(99)
                     INVENTORY=str(state), FAILURE=failure, DELETE_LOG=str(self.base / 'deleted'),
                     GITHUB_REF='refs/heads/main')
 
-    def test_exact_invalidation_never_deletes_other_keys_or_refs(self):
-        import json
-        for prefix in ('tc-v1-mx4200-arm64-', 'tb-v1-mx4200-arm64-'):
-            key = prefix + 'exact'
-            entries = [dict(id=n, key=k, ref=r, size_in_bytes=100) for n, k, r in (
-                (1, key, 'refs/heads/main'), (2, key + '-other', 'refs/heads/main'),
-                (3, key, 'refs/heads/topic'), (4, 'unknown', 'refs/heads/main'))]
-            env = self.fake_gh(entries)
-            result = subprocess.run([sys.executable, str(SCRIPT), 'invalidate', prefix, key,
-                                     '--poisoned', 'true'], env=env, text=True, capture_output=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn('save=true\n', result.stdout)
-            self.assertEqual({x['id'] for x in json.loads((self.base / 'inventory.json').read_text())}, {2, 3, 4})
-
-    def test_unverified_invalidation_blocks_save_not_cold_build(self):
-        for failure in ('incomplete', 'delete', 'readback'):
-            with self.subTest(failure=failure):
-                entries = [dict(id=1, key='tc-v1-mx4200-arm64-exact', ref='refs/heads/main', size_in_bytes=100)]
-                env = self.fake_gh(entries, failure)
-                result = subprocess.run([sys.executable, str(SCRIPT), 'invalidate', 'tc-v1-mx4200-arm64-',
-                                         str(entries[0]['key']), '--poisoned', 'true'], env=env, text=True, capture_output=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn('save=false\n', result.stdout)
-                if failure == 'incomplete':
-                    self.assertFalse((self.base / 'deleted').exists())
 
     def test_workflow_consumers_use_health_not_raw_action_hits(self):
         import yaml
@@ -300,6 +274,65 @@ else: sys.exit(99)
                 fields = dict(line.split('=', 1) for line in output.read_text().splitlines())
                 self.assertEqual(fields['hit'], 'false')
                 self.assertEqual(fields['matched-key'], '')
+
+    def test_production_exact_restore_only_allows_saves_on_inventory_confirmed_miss(self):
+        from test_cache_workflow import render, render_env, step
+
+        sample = json.loads((REPO / 'tests/fixtures/download-cache-inventory.json').read_text())
+        first, second, fallback = sample['snapshots']['openwrt'][0]['actions_caches']
+        self.assertNotEqual(first['version'], second['version'])
+        for tier, kind, dirname, key_producer in (
+                ('tc', 'toolchain', 'tcarchive', 'inputs'), ('tb', 'bootstrap', 'tbarchive', 'tb_inputs')):
+            for case in ('failed', 'failed-with-key', 'occupied-miss', 'unexpected-key', 'missing-archive',
+                         'inventory-error', 'cold', 'rejected-sole', 'rejected-multiple', 'rejected-fallback'):
+                with self.subTest(tier=tier, case=case):
+                    prefix = f'{tier}-v1-mx4200-arm64-'
+                    key = prefix + 'exact'
+                    ref = 'refs/heads/topic'
+                    entries = [dict(id=2, key=key + '-other', ref=ref, size_in_bytes=100),
+                               dict(fallback, key=key, ref='refs/heads/main')]
+                    if case not in ('cold', 'inventory-error', 'rejected-fallback'):
+                        entries.append(dict(first, key=key, ref=ref))
+                    if case == 'rejected-multiple':
+                        entries.append(dict(second, key=key, ref=ref))
+                    env = self.fake_gh(entries, failure='incomplete' if case == 'inventory-error' else '')
+                    env['GITHUB_REF'] = ref
+                    output = self.base / 'output'
+                    deleted = self.base / 'deleted'
+                    deleted.unlink(missing_ok=True)
+                    archive = self.base / dirname
+                    archive.mkdir(exist_ok=True)
+                    rejected = case.startswith('rejected-')
+                    if rejected:
+                        self.truncated(kind).replace(archive / (kind + '.tar.gz'))
+                        (archive / 'key').write_text(key + '\n')
+                    matched = key if rejected else {'failed-with-key': key, 'unexpected-key': key + '-other',
+                                                     'missing-archive': key}.get(case, '')
+                    outcome = {'failed': 'failure', 'failed-with-key': 'failure'}.get(case, 'success')
+                    values = {f'steps.{key_producer}.outputs.key': key,
+                              f'steps.{tier}.outputs.cache-matched-key': matched,
+                              f'steps.{tier}.outcome': outcome}
+                    env.update(DK_OPENWRT=str(self.root), GITHUB_OUTPUT=str(output))
+                    for phase in ('restore', 'repair'):
+                        item = step(f'{tier}_{phase}')
+                        block = render(item['run'], values).replace('/cache-scripts/cache_recovery.py', str(SCRIPT))
+                        block = block.replace('python3 scripts/cache_recovery.py', 'python3 ' + str(SCRIPT))
+                        block = block.replace('/' + dirname, str(archive))
+                        output.unlink(missing_ok=True)
+                        result = subprocess.run(['bash', '-e', '-c', 'docker_exec() { shift; "$@"; };\n' + block],
+                                                cwd=self.base, env=env | render_env(item, values),
+                                                capture_output=True, text=True)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        fields = dict(line.split('=', 1) for line in output.read_text().splitlines())
+                        values.update({f'steps.{item["id"]}.outputs.{k}': v for k, v in fields.items()})
+                        if phase == 'restore':
+                            self.assertEqual((fields['hit'], fields['matched-key']), ('false', ''))
+                            self.assertEqual(list(archive.iterdir()), [])
+                            if rejected:
+                                self.assertIn(f'Cache restore rejected; cold {kind}', result.stderr)
+                    self.assertFalse(deleted.exists(), deleted.read_text() if deleted.exists() else '')
+                    self.assertEqual(json.loads(Path(env['INVENTORY']).read_text()), entries)
+                    self.assertEqual(fields['save'], str(case == 'cold').lower())
 
     def test_cold_cleanup_preserves_archive_mount_directory(self):
         for kind in ('toolchain', 'bootstrap'):
@@ -368,18 +401,6 @@ else: sys.exit(99)
                 self.assertIn('hit=false\n', result.stdout)
                 self.assertEqual(list(self.archive.iterdir()), [])
 
-    def test_branch_fallback_never_evicts_default_branch(self):
-        import json
-        key = 'tc-v1-mx4200-arm64-exact'
-        entries = [dict(id=1, key=key, ref='refs/heads/main', size_in_bytes=100)]
-        env = self.fake_gh(entries)
-        env['GITHUB_REF'] = 'refs/heads/topic'
-        result = subprocess.run([sys.executable, str(SCRIPT), 'invalidate', 'tc-v1-mx4200-arm64-',
-                                 key, '--poisoned', 'true'], env=env, text=True, capture_output=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, 'save=true\n')
-        self.assertEqual(json.loads((self.base / 'inventory.json').read_text()), entries)
-        self.assertFalse((self.base / 'deleted').exists())
 
     def test_tc_partial_tar_really_extracts_sentinel_before_failure(self):
         archive = self.truncated('toolchain')
@@ -423,7 +444,7 @@ else: sys.exit(99)
         archive.write_bytes(raw[:-8] + bytes([raw[-8] ^ 1]) + raw[-7:])
         result = self.cli('bootstrap')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, 'hit=false\nmatched-key=\npoisoned=true\n')
+        self.assertEqual(result.stdout, 'hit=false\nmatched-key=\nstate=rejected\n')
         self.assertFalse((self.root / 'staging_dir/host').exists())
 
     def test_late_corrupt_bootstrap_deflate_stream_is_cold(self):
@@ -447,7 +468,7 @@ else: sys.exit(99)
             stale.write_text('old')
         result = self.cli('bootstrap')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, 'hit=false\nmatched-key=\npoisoned=true\n')
+        self.assertEqual(result.stdout, 'hit=false\nmatched-key=\nstate=rejected\n')
         self.assertIn('invalid block type', result.stderr)
         self.assertFalse((self.root / 'build_dir/host').exists())
         self.assertFalse((self.root / 'staging_dir/host').exists())
