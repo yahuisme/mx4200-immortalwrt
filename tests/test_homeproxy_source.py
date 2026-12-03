@@ -19,14 +19,19 @@ class HomeProxySource(unittest.TestCase):
                 build = root / 'build'
                 (build / 'package/feeds/luci').mkdir(parents=True)
                 (build / 'package/feeds/packages').mkdir()
-                for name, feed in [('luci-app-homeproxy', 'luci'), ('sing-box', 'packages')]:
-                    recipe = build / 'feeds' / feed / name
+                sources = [('luci-app-homeproxy', 'luci', 'luci-app-homeproxy'),
+                           ('sing-box', 'packages', 'sing-box-tiny')]
+                for official, feed, custom in sources:
+                    recipe = build / 'feeds' / feed / official
                     recipe.mkdir(parents=True)
                     (recipe / 'Makefile').write_text('official recipe\n')
-                    (build / 'package/feeds' / feed / name).symlink_to(recipe)
-                    if not (fault == 'missing-recipe' and name == 'sing-box'):
-                        (donor / name).mkdir()
-                        (donor / name / 'Makefile').write_text('custom ' + name + '\n')
+                    (build / 'package/feeds' / feed / official).symlink_to(recipe)
+                    if not (fault == 'missing-recipe' and custom == 'sing-box-tiny'):
+                        (donor / custom).mkdir()
+                        (donor / custom / 'Makefile').write_text('custom ' + custom + '\n')
+                legacy = build / 'package/sing-box'
+                legacy.mkdir()
+                (legacy / 'Makefile').write_text('legacy custom recipe\n')
                 keep = build / 'package/feeds/packages/other'
                 keep.symlink_to('../other')
                 subprocess.run(['git', '-C', donor, 'add', '.'], check=True)
@@ -45,18 +50,19 @@ class HomeProxySource(unittest.TestCase):
                                             env=env, capture_output=True, text=True)
                     self.assertEqual(result.returncode == 0, not fault, result.stderr)
                     if fault:
-                        self.assertIn('missing sing-box/Makefile' if fault == 'missing-recipe'
+                        self.assertIn('missing sing-box-tiny/Makefile' if fault == 'missing-recipe'
                                       else 'Could not read from remote repository', result.stderr)
                         self.assertFalse(provenance.exists())
                     else:
                         self.assertEqual(provenance.read_text(), f'yahuisme/packages\t{URL}\t{sha}\n')
-                    for name, feed in [('luci-app-homeproxy', 'luci'), ('sing-box', 'packages')]:
-                        self.assertEqual((build / 'feeds' / feed / name / 'Makefile').read_text(), 'official recipe\n')
-                        self.assertEqual((build / 'package/feeds' / feed / name).is_symlink(), bool(fault))
-                        recipe = build / 'package' / name / 'Makefile'
+                    self.assertEqual(legacy.is_dir(), bool(fault))
+                    for official, feed, custom in sources:
+                        self.assertEqual((build / 'feeds' / feed / official / 'Makefile').read_text(), 'official recipe\n')
+                        self.assertEqual((build / 'package/feeds' / feed / official).is_symlink(), bool(fault))
+                        recipe = build / 'package' / custom / 'Makefile'
                         if fault:
                             self.assertFalse(recipe.exists())
                         else:
-                            self.assertEqual(recipe.read_bytes(), (donor / name / 'Makefile').read_bytes())
+                            self.assertEqual(recipe.read_bytes(), (donor / custom / 'Makefile').read_bytes())
                     self.assertTrue(keep.is_symlink())
                     self.assertFalse(list(root.glob('mx4200-packages.*')))

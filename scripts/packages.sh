@@ -11,15 +11,18 @@ git clone --depth=1 --single-branch --branch main "$url" "$stage/packages"
 revision=$(git -C "$stage/packages" rev-parse --verify HEAD)
 [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
 
-for name in luci-app-homeproxy sing-box; do
+recipes=(luci-app-homeproxy sing-box-tiny)
+for name in "${recipes[@]}"; do
     test -s "$stage/packages/$name/Makefile" || { echo "ERROR: missing $name/Makefile" >&2; exit 1; }
 done
-# Keep official feed checkouts intact. Only replace the installed recipe links.
-for name in luci-app-homeproxy sing-box; do
+# Remove the official sing-box link and the former custom directory as well.
+for name in sing-box "${recipes[@]}"; do
     if [ -d package/feeds ]; then
         find package/feeds -type l -name "$name" -delete
     fi
     rm -rf -- "package/$name"
+done
+for name in "${recipes[@]}"; do
     cp -a -- "$stage/packages/$name" "package/$name"
 done
 printf 'yahuisme/packages\t%s\t%s\n' "$url" "$revision" > .custom-revisions.tsv

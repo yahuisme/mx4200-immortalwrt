@@ -27,7 +27,7 @@
 
 | 应用 | 功能 |
 | --- | --- |
-| HomeProxy | 基于 sing-box-tiny 的代理客户端 |
+| [HomeProxy](https://github.com/yahuisme/packages/tree/main/luci-app-homeproxy) | 基于 sing-box-tiny 的代理客户端 |
 | Aurora 配置 | 主题设置 |
 | 高级重启 | MX4200v1/v2、MX4300 支持双分区切换，HomeWRK 不支持 |
 | CPU 性能 | 调节 CPU 调频策略 |
