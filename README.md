@@ -27,16 +27,12 @@
 
 | 应用 | 功能 |
 | --- | --- |
-| [HomeProxy](https://github.com/immortalwrt/homeproxy) | 基于 sing-box-tiny 的代理客户端 |
+| HomeProxy | 基于 sing-box-tiny 的代理客户端 |
 | Aurora 配置 | 主题设置 |
 | 高级重启 | MX4200v1/v2、MX4300 支持双分区切换，HomeWRK 不支持 |
 | CPU 性能 | 调节 CPU 调频策略 |
 | 网络唤醒 | 唤醒局域网设备 |
 | 网页终端 | 在浏览器中使用终端 |
-
-HomeProxy、简体中文包和 `sing-box-tiny` 与 `ttyd` 一样，从 ImmortalWrt 官方 feed 随固件编译。无需另加软件源；官方 Snapshot 源提供更新且依赖兼容时，可在 **系统 → 软件包** 单独升级。内核模块随固件更新，不建议批量升级。使用 HomeProxy 前，请添加节点或导入订阅，再选择节点。
-
-从旧版固件保留配置升级时，如 Direct 出站节点设置了目标地址或端口覆盖，请先移除该设置；官方 sing-box 已不支持这些出站字段。
 
 Aurora 主题和配置插件使用 [Aurora 项目签名的 APK](https://github.com/eamonxg/luci-theme-aurora)，可在 **系统 → 软件包** 更新。保留配置升级不会重写 Aurora 设置，但主题自身迁移可能重置偏好，升级前建议备份。
 
