@@ -69,7 +69,7 @@ class OfficialMigrationTests(unittest.TestCase):
 
     def test_optional_donor_components_follow_official_defaults(self):
         config = (ROOT / 'user/default/config.diff').read_text().splitlines()
-        # Only Aurora comes from outside the native feed build.
+        # Aurora alone is assembled from signed external APKs.
         positive = {line.split('=', 1)[0].removeprefix('CONFIG_PACKAGE_')
                     for line in config if line.startswith('CONFIG_PACKAGE_')
                     and line.endswith('=y')}

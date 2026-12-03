@@ -51,6 +51,16 @@ def frozen_inventory(base, tag):
     return path
 
 
+CUSTOM_SOURCE = dict(name='custom/yahuisme/packages', url='https://github.com/yahuisme/packages.git',
+                     sha='a' * 40)
+
+
+def write_custom_fixture(base):
+    path = base / '.custom-revisions.tsv'
+    path.write_text(f"yahuisme/packages\t{CUSTOM_SOURCE['url']}\t{CUSTOM_SOURCE['sha']}\n")
+    return path
+
+
 def write_external_fixture(base):
     path = base / '.external-packages/provenance.json'
     path.parent.mkdir(exist_ok=True)
@@ -69,6 +79,7 @@ class RecordContract(unittest.TestCase):
             subprocess.run(['git', '-C', str(path), 'remote', 'add', 'origin', 'https://example.invalid/local'], check=True)
         (base / '.config').write_text('CONFIG_FIXTURE=y\n')
         write_external_fixture(base)
+        write_custom_fixture(base)
         target = base / 'bin/targets' / profile['target']
         target.mkdir(parents=True)
         (target / 'fixture.manifest').write_text('fixture - 1\n')
@@ -101,12 +112,13 @@ class RecordContract(unittest.TestCase):
             self.assertEqual(record['builder']['image_id'], environment['image_id'])
             self.assertEqual(record['source'], revisions[0])
             self.assertEqual(record['feeds'], [r for r in revisions if r['name'].startswith('feed/')])
-            self.assertEqual(record['custom_sources'], [])
+            self.assertEqual(record['custom_sources'], [CUSTOM_SOURCE])
             self.assertEqual(record['external_packages'], external_provenance_fixture())
             self.assertEqual((base / 'record/external-packages.json').read_bytes(),
                              (base / '.external-packages/provenance.json').read_bytes())
-            self.assertEqual({row['name'] for row in revisions}, {'source', 'feed/packages'})
-            self.assertFalse((base / 'record/custom-revisions.tsv').exists())
+            self.assertEqual({row['name'] for row in revisions}, {'source', 'feed/packages', CUSTOM_SOURCE['name']})
+            self.assertEqual((base / 'record/custom-revisions.tsv').read_bytes(),
+                             (base / '.custom-revisions.tsv').read_bytes())
             self.assertEqual(record['target'], profile['target'])
             self.assertEqual(record['config']['digest'], 'sha256:' + hashlib.sha256((base / '.config').read_bytes()).hexdigest())
             self.assertEqual({e['name'] for e in record['images']}, {p.name for p in paths})

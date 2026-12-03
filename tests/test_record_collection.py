@@ -8,7 +8,8 @@ import tempfile
 import unittest
 
 from test_cache_workflow import ROOT, step
-from test_record_contract import external_provenance_fixture, write_external_fixture
+from test_record_contract import (CUSTOM_SOURCE, external_provenance_fixture,
+                                  write_custom_fixture, write_external_fixture)
 class safety:
     class ReleaseTests:
         def fixture(self, base):
@@ -49,6 +50,7 @@ def prepare(base):
         profiles.write_text('{}\n')
     (base/'bin/targets/qualcommax/ipq807x/fixture.manifest').write_text('fixture - 1\n')
     write_external_fixture(base)
+    write_custom_fixture(base)
 
 
 
@@ -176,11 +178,12 @@ docker() { [ "$*" = 'stop DK' ]; }
                         self.assertEqual(path.stat().st_mode & 0o444, 0o444)
                 if not missing:
                     revisions = json.loads((record / 'revisions.json').read_text())
-                    self.assertEqual({r['name'] for r in revisions}, {'source', 'feed/packages'})
+                    self.assertEqual({r['name'] for r in revisions}, {'source', 'feed/packages', CUSTOM_SOURCE['name']})
                     self.assertEqual(json.loads((record / 'external-packages.json').read_text()),
                                      external_provenance_fixture())
-                    self.assertEqual(json.loads((record / 'build.json').read_text())['custom_sources'], [])
-                    self.assertFalse((record / 'custom-revisions.tsv').exists())
+                    self.assertEqual(json.loads((record / 'build.json').read_text())['custom_sources'], [CUSTOM_SOURCE])
+                    self.assertEqual((record / 'custom-revisions.tsv').read_bytes(),
+                                     (base / '.custom-revisions.tsv').read_bytes())
                     sha = subprocess.check_output(['git', '-C', tmp, 'rev-parse', 'HEAD'], text=True).strip()
                     self.assertEqual(revisions[0]['sha'], sha)
                 else:
@@ -242,9 +245,9 @@ docker() { [ "$*" = 'stop DK' ]; }
                 self.assertEqual((base / 'record/final.config').read_bytes(), (base / '.config').read_bytes())
                 record = json.loads((base / 'record/build.json').read_text())
                 self.assertIsNone(record['external_packages'])
-                self.assertEqual(record['custom_sources'], [])
+                self.assertEqual(record['custom_sources'], [CUSTOM_SOURCE])
                 self.assertEqual({r['name'] for r in json.loads((base / 'record/revisions.json').read_text())},
-                                 {'source', 'feed/packages'})
+                                 {'source', 'feed/packages', CUSTOM_SOURCE['name']})
                 if fault != 'empty':
                     self.assertEqual((base / 'record/external-packages.json').read_bytes(), provenance.read_bytes())
 

@@ -1,0 +1,26 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+
+cd "$1"
+url=https://github.com/yahuisme/packages.git
+rm -f .custom-revisions.tsv
+stage=$(mktemp -d -t mx4200-packages.XXXXXXXX)
+trap 'rm -rf -- "$stage"' EXIT
+git clone --depth=1 --single-branch --branch main "$url" "$stage/packages"
+revision=$(git -C "$stage/packages" rev-parse --verify HEAD)
+[[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+
+for name in luci-app-homeproxy sing-box; do
+    test -s "$stage/packages/$name/Makefile" || { echo "ERROR: missing $name/Makefile" >&2; exit 1; }
+done
+# Keep official feed checkouts intact. Only replace the installed recipe links.
+for name in luci-app-homeproxy sing-box; do
+    if [ -d package/feeds ]; then
+        find package/feeds -type l -name "$name" -delete
+    fi
+    rm -rf -- "package/$name"
+    cp -a -- "$stage/packages/$name" "package/$name"
+done
+printf 'yahuisme/packages\t%s\t%s\n' "$url" "$revision" > .custom-revisions.tsv
+printf 'HomeProxy and sing-box-tiny source: %s\n' "$revision"

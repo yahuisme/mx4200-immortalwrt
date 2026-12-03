@@ -7,7 +7,7 @@ from scripts.check_defaults import check
 
 
 class DefaultPackageTests(unittest.TestCase):
-    def test_official_homeproxy_tiny_and_tun_are_required(self):
+    def test_homeproxy_tiny_and_tun_are_required(self):
         recipe = (Path(__file__).resolve().parents[1] / 'user/default/config.diff').read_text()
         for package in ('luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box-tiny', 'kmod-tun', 'ip-full'):
             self.assertEqual(re.findall(rf'(?m)^CONFIG_PACKAGE_{package}=(.*)$', recipe), ['y'], package)

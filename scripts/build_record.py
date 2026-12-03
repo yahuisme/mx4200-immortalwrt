@@ -171,8 +171,20 @@ def collect(source, destination, *, require_device_manifests=False):
         external = validate_external(json.loads(provenance.read_text()))
     except (OSError, ValueError) as exc:
         errors.append('External package provenance invalid: ' + str(exc))
-    if (source / '.custom-revisions.tsv').exists() or (source / '.custom-revisions.tsv').is_symlink():
-        errors.append('Unexpected custom package provenance; proxy packages must use official feeds')
+    custom = []
+    custom_log = source / '.custom-revisions.tsv'
+    try:
+        if custom_log.is_symlink():
+            raise ValueError('Expected a regular packages source record')
+        match = re.fullmatch(r'yahuisme/packages\t(https://github\.com/yahuisme/packages\.git)\t([0-9a-f]{40})\n',
+                             custom_log.read_text(encoding='ascii'))
+        if not match or int(match[2], 16) == 0:
+            raise ValueError('Expected exact packages source identity')
+        custom.append(dict(name='custom/yahuisme/packages', url=match[1], sha=match[2]))
+        copy(custom_log, 'custom-revisions.tsv')
+    except (OSError, ValueError) as exc:
+        errors.append('Custom package provenance invalid: ' + str(exc))
+    revisions.extend(custom)
     write('revisions.json', json.dumps(revisions, indent=2) + '\n')
 
     targets = source / 'bin/targets'
@@ -248,7 +260,7 @@ def collect(source, destination, *, require_device_manifests=False):
         pass  # The missing/copy diagnostic was recorded above.
     record = dict(version=1, recipe=recipe, source=next((r for r in revisions if r['name'] == 'source'), None),
                   feeds=[r for r in revisions if r['name'].startswith('feed/')],
-                  custom_sources=[], external_packages=external,
+                  custom_sources=custom, external_packages=external,
                   builder=builder, config=config, images=entries, package_manifests=manifests_record)
     if profile:
         record.update(system=profile['system'], device=profile['device'], target=profile['target'])
