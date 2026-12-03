@@ -403,8 +403,10 @@ def verify_device(root, source, *boards):
     homewrk = 'linksys_homewrk' in boards
     if homewrk and len(boards) != 1:
         raise ValueError('Ambiguous HomeWRK device root: ' + ' '.join(boards))
-    installed = installed_packages(Path(root), strict=True)
+    root = Path(root)
+    installed = installed_packages(root, strict=True)
     verify_advanced_reboot(root, 'homewrk' if homewrk else 'other', installed)
+    verify_snapshot_payload(root)
     manifest = ''.join(f'{name} - {version}\n' for name, version in sorted(installed.items()))
     destination = Path(source) / DEVICE_MANIFESTS
     destination.mkdir(exist_ok=True)
@@ -414,6 +416,52 @@ def verify_device(root, source, *boards):
         for board in boards:
             path.write_text(manifest, encoding='ascii')
             path.replace(destination / (board + '.manifest'))
+
+
+def require_payload(root, name, mode, label):
+    try:
+        info = (root / name).lstat()
+    except FileNotFoundError:
+        raise ValueError(f'Invalid {label} file: {name}') from None
+    if not stat.S_ISREG(info.st_mode) or not info.st_size or info.st_mode & mode != mode:
+        raise ValueError(f'Invalid {label} file: {name}')
+
+
+def verify_snapshot_payload(root):
+    acl_name = 'usr/share/rpcd/acl.d/luci-app-homeproxy.json'
+    for name, mode in (
+        ('usr/libexec/ip-full', 0o555),
+        ('etc/init.d/homeproxy', 0o555),
+        ('etc/homeproxy/scripts/generate_client.uc', 0o555),
+        ('etc/homeproxy/scripts/generate_server.uc', 0o555),
+        ('usr/share/rpcd/ucode/luci.homeproxy', 0o444),
+        (acl_name, 0o444),
+    ):
+        require_payload(root, name, mode, 'HomeProxy runtime')
+    try:
+        acl = json.loads((root / acl_name).read_text())
+        methods = acl['luci-app-homeproxy']['read']['ubus']['luci.homeproxy']
+    except (ValueError, KeyError, TypeError):
+        methods = None
+    if not isinstance(methods, list) or 'singbox_get_features' not in methods:
+        raise ValueError('Missing HomeProxy feature RPC permission: ' + acl_name)
+    for name, target in (('sbin/ip', '/usr/libexec/ip-full'),
+                         ('etc/rc.d/S99homeproxy', '../init.d/homeproxy'),
+                         ('etc/rc.d/K10homeproxy', '../init.d/homeproxy')):
+        path = root / name
+        # Check root-relative link text, never resolve an absolute link on the builder.
+        if not path.is_symlink() or os.readlink(path) != target:
+            raise ValueError('Invalid HomeProxy runtime link: ' + name)
+    name = 'etc/apk/repositories.d/distfeeds.list'
+    require_payload(root, name, 0o444, 'official APK repository')
+    active = (root / name).read_text().splitlines()
+    base = 'https://downloads.immortalwrt.org/snapshots/'
+    paths = ['targets/qualcommax/ipq807x/packages',
+             *(f'packages/{ARCH}/{feed}' for feed in ('base', 'luci', 'packages'))]
+    for entry in paths:
+        url = base + entry + '/packages.adb'
+        if url not in active:
+            raise ValueError('Missing official APK repository: ' + url)
 
 
 def verify_root(root, provenance):
@@ -457,13 +505,7 @@ def verify_root(root, provenance):
     ):
         if not installed.get(package):
             raise ValueError('Missing standard firmware package: ' + package)
-        try:
-            info = (root / name).lstat()
-        except FileNotFoundError:
-            raise ValueError('Invalid standard firmware file: ' + name) from None
-        if (not stat.S_ISREG(info.st_mode) or not info.st_size or
-                info.st_mode & required_mode != required_mode):
-            raise ValueError('Invalid standard firmware file: ' + name)
+        require_payload(root, name, required_mode, 'standard firmware')
     for row in record['packages']:
         if installed.get(row['name']) != row['version']:
             raise ValueError('Missing or wrong official APK version: ' + row['name'])

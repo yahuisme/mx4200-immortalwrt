@@ -117,8 +117,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('--restored', check['run'])
         admit = step('dl_budget')
         save = next(s for s in STEPS if s.get('uses') == 'actions/cache/save@v6' and s['with']['path'] == 'dlarchive')
+        self.assertEqual(save['if'], "steps.dl_budget.outputs.save == 'true'")
         for changed in ('true', 'false', ''):
             for admitted in ('true', 'false', ''):
+                if admitted and changed != 'true':
+                    continue  # A skipped admission never emits an output.
                 values = {'steps.dl_changed.outputs.save': changed,
                           'steps.dl_budget.outputs.save': admitted}
                 for s, expected in (
