@@ -21,7 +21,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_PACKAGES = ('luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box-tiny',
-                   'kmod-tun', 'kmod-inet-diag', 'kmod-nft-tproxy')
+                   'kmod-tun', 'kmod-inet-diag', 'kmod-nft-tproxy', 'ip-full')
 CPU_PACKAGES = ('luci-app-cpufreq', 'luci-i18n-cpufreq-zh-cn')
 CPU_FILES = ('www/luci-static/resources/view/cpufreq.js',
              'usr/share/rpcd/acl.d/luci-app-cpufreq.json',

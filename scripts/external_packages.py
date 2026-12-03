@@ -23,7 +23,7 @@ REPOSITORIES = {
 ARCH = 'aarch64_cortex-a53'
 RUNTIME_FEEDS = 'etc/apk/repositories.d/customfeeds.list'
 NATIVE_PROXY_PACKAGES = frozenset(('luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn',
-                                   'sing-box-tiny', 'kmod-tun', 'kmod-inet-diag', 'kmod-nft-tproxy'))
+                                   'sing-box-tiny', 'kmod-tun', 'kmod-inet-diag', 'kmod-nft-tproxy', 'ip-full'))
 DEVICE_ROOTFS_PREPARE = '\t$(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR)/files)\n'
 ADVANCED_REBOOT_CHECK = '\tpython3 /cache-scripts/external_packages.py verify-advanced-reboot $(mkfs_cur_target_dir) '
 HOMEWRK_ROOT = '$(filter $*,$(ROOTFS_ID/linksys_homewrk))'

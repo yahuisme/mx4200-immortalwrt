@@ -37,7 +37,7 @@ class OfficialMigrationTests(unittest.TestCase):
         self.assertIn('VERSION="${DEVICE}-ImmortalWrt-r${WRT_REV}-${WRT_DATE/-/_}"', text)
         self.assertIn('DEVICE=MX4200', text)
         self.assertIn('DEVICE=MX4300', text)
-        self.assertIn('printf \'%s\\n\' "$VERSION" > "firmware/$GROUP/title.txt"', text)
+        self.assertNotIn('title.txt', text)
         self.assertEqual(workflow['jobs']['build']['runs-on'], 'ubuntu-24.04-arm')
         triggers = workflow.get('on', workflow.get(True))
         self.assertIn('workflow_dispatch', triggers)
@@ -61,7 +61,7 @@ class OfficialMigrationTests(unittest.TestCase):
             for group, device in (('mx4200', 'MX4200'), ('mx4300-homewrk', 'MX4300')):
                 expected = f'{device}-ImmortalWrt-r19780-26.11.10_12.34.56\n'
                 self.assertEqual((root / 'firmware' / group / 'version.txt').read_text(), expected)
-                self.assertEqual((root / 'firmware' / group / 'title.txt').read_text(), expected)
+                self.assertFalse((root / 'firmware' / group / 'title.txt').exists())
                 notes = (root / 'firmware' / group / 'release-notes.md').read_text()
                 self.assertIn('[ImmortalWrt Snapshot]', notes)
                 self.assertIn('/tree/' + 'c'*40 + ')', notes)
@@ -78,7 +78,7 @@ class OfficialMigrationTests(unittest.TestCase):
             'luci-app-cpufreq', 'luci-i18n-cpufreq-zh-cn',
             'luci-app-ttyd', 'luci-app-wol', 'curl',
             'luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box-tiny',
-            'kmod-nft-tproxy', 'kmod-tun',
+            'kmod-nft-tproxy', 'kmod-tun', 'ip-full',
         })
         curl = [line for line in config if line.startswith('CONFIG_PACKAGE_curl=')
                 or line == '# CONFIG_PACKAGE_curl is not set']
@@ -110,7 +110,7 @@ class OfficialMigrationTests(unittest.TestCase):
         for package in ('luci-app-firewall', 'luci-app-package-manager', 'autocore',
                         'luci-i18n-firewall-zh-cn', 'luci-i18n-package-manager-zh-cn',
                         'kmod-usb3', 'kmod-usb-storage', 'curl', 'etherwake', 'ttyd',
-                        'firewall4', 'kmod-tun', 'kmod-inet-diag', 'kmod-nft-tproxy',
+                        'firewall4', 'kmod-tun', 'kmod-inet-diag', 'kmod-nft-tproxy', 'ip-full',
                         'openwrt-keyring', 'ucode-mod-digest',
                         'luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box-tiny'):
             self.assertIn('CONFIG_PACKAGE_' + package + '=y', config)

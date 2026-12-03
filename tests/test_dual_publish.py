@@ -117,7 +117,8 @@ if a[0] == 'api' and '/releases/tags/' in a[1]:
         if mode == 'draft-reused-id': release_id = release_ids['mx4200']
     if draft_read: (root/f'draft-{group}').touch()
     print(json.dumps(dict(id=release_id, tag_name='wrong' if mode == 'tag' else tag,
-                          name='wrong' if mode in ('title','title-error') else tag,
+                          name='wrong' if mode in ('title', 'title-error') or (group == 'mx4300-homewrk' and mode == (
+                              'draft-title' if draft_read else 'public-title')) else tag,
                           html_url=url,
                           target_commitish=os.environ['GITHUB_SHA'], draft=draft_read and mode != 'draft',
                           prerelease=mode == 'prerelease', assets=assets))); sys.exit(0)
@@ -337,7 +338,6 @@ def staged_fixture(base):
 
         tag = device + TAG_SUFFIX
         (directory/'version.txt').write_text(tag)
-        (directory/'title.txt').write_text(tag)
         (directory/'release-notes.md').write_text('fixture notes')
         position = len(rows) + 1
         rows.extend([row(tag, position), row(OLD_MX4200 if group == 'mx4200' else OLD_MX4300, position + 1)])
@@ -454,6 +454,7 @@ class DualPublicationTests(unittest.TestCase):
             ('peer-rebound-during-upload', 'Release tag commit does not match GITHUB_SHA'),
             ('draft-url-replaced', 'Unexpected release identity/state'),
             ('draft-string-id', 'Unexpected release identity/state'),
+            ('draft-title', 'Unexpected release identity/state'),
             ('draft-reused-id', 'Expected distinct draft release IDs'),
             ('draft-foreign-url', 'Unexpected uploaded draft URL'),
             ('second-verify-error', 'returned non-zero exit status'),
@@ -466,14 +467,15 @@ class DualPublicationTests(unittest.TestCase):
                 self.assertFalse(any(publishes(a) or is_delete(a) for a in calls))
                 self.assertIn(diagnostic, result.stderr)
 
-    def test_public_readback_rejects_replacement_id(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            result, calls = replay(base, staged_fixture(base), 'public-replacement')
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn('Unexpected release identity/state', result.stderr)
-            self.assertEqual(len(list(filter(publishes, calls))), 1)
-            self.assertFalse(any(map(is_delete, calls)))
+    def test_public_readback_rejects_replacement_id_or_wrong_title(self):
+        for mode, writes in (('public-replacement', 1), ('public-title', 2)):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                result, calls = replay(base, staged_fixture(base), mode)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Unexpected release identity/state', result.stderr)
+                self.assertEqual(len(list(filter(publishes, calls))), writes)
+                self.assertFalse(any(map(is_delete, calls)))
 
     def test_refresh_reselects_exact_tuple_before_delete(self):
         for mode in ('pre-delete-peer-replaced', 'pre-delete-candidate-republished'):
@@ -856,7 +858,7 @@ class DualPublicationTests(unittest.TestCase):
 
     def test_both_local_sets_preflight_before_any_mutation(self):
         for group, device in GROUPS.items():
-            for mode in ('missing','empty','symlink','extra','title','version'):
+            for mode in ('missing','empty','symlink','extra','version','timestamp'):
                 with self.subTest(group=group, mode=mode), tempfile.TemporaryDirectory() as tmp:
                     base = Path(tmp); pages = staged_fixture(base)
                     directory = base/'firmware'/group
@@ -866,10 +868,12 @@ class DualPublicationTests(unittest.TestCase):
                     if mode == 'symlink':
                         image.rename(directory/'payload'); image.symlink_to('payload')
                     if mode == 'extra': (directory/'extra.bin').write_bytes(b'x')
-                    if mode == 'title': (directory/'title.txt').write_text('wrong')
                     if mode == 'version':
-                        for name in ('version.txt','title.txt'):
-                            (directory/name).write_text(device+'-ImmortalWrt-other')
+                        (directory/'version.txt').write_text(device+'-ImmortalWrt-other')
+                    if mode == 'timestamp':
+                        (directory/'version.txt').write_text(device+'-ImmortalWrt-r123-26.01.02_00.00.00')
                     result, calls = replay(base, pages)
                     self.assertNotEqual(result.returncode, 0, result.stderr)
+                    if mode == 'timestamp':
+                        self.assertIn('Release groups must share revision and timestamp', result.stderr)
                     self.assertFalse(any(a[0] == 'release' for a in calls))

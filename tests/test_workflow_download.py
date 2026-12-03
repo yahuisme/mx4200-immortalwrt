@@ -38,7 +38,7 @@ install_cc() {
 make() {
     case "$1" in
         download)
-            [ "$*" = 'download -j8' ] || return 97
+            [ "$*" = 'download -j8 CONFIG_SING_BOX_BUILD_NAIVE_OUTBOUND=' ] || return 97
             [ "$(umask)" = "$EXPECTED_UMASK" ] || return 96
             if [ "$EXPECTED_UMASK" = 0022 ]; then [ -f "$DK_OPENWRT/tar-umask" ] || return 95; fi
             printf 'download\n' >> "$LOG"

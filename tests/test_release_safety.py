@@ -147,9 +147,8 @@ docker_exec() { shift; "$@"; }
                         self.assertEqual({p.name for p in directory.iterdir() if p.suffix in ('.bin','.ubi','.itb')},
                                          set(profile['release_groups'][group]['images']))
                         tag=(directory/'version.txt').read_text().strip()
-                        title=(directory/'title.txt').read_text().strip()
                         self.assertRegex(tag,rf'^{device}-ImmortalWrt-r123-\d\d\.\d\d\.\d\d_\d\d\.\d\d\.\d\d$')
-                        self.assertEqual(title,tag)
+                        self.assertFalse((directory/'title.txt').exists())
                         suffixes.append(tag.removeprefix(device+'-ImmortalWrt-'))
                         notes=(directory/'release-notes.md').read_text()
                         timestamp = datetime.datetime.strptime(tag.rsplit('-', 1)[1], '%y.%m.%d_%H.%M.%S')
@@ -298,7 +297,6 @@ docker_exec() { shift; "$@"; }
                 result = self.stage(base)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertFalse(list((base / 'firmware').glob('*/version.txt')))
-                self.assertFalse(list((base / 'firmware').glob('*/title.txt')))
 
     def test_own_main_freshness_before_create_and_prune(self):
         from test_dual_publish import OLD_MX4200, OLD_MX4300, is_delete, paired_deletes, replay, staged_fixture

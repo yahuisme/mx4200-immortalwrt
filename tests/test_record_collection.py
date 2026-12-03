@@ -28,7 +28,7 @@ def write_device_manifests_fixture(base):
     directory.mkdir()
     for board in BOARDS:
         rows = ['base-files - 1.0-r1\n', 'curl - 8.1-r1\n',
-                *(f'{name} - 1-r1\n' for name in ('kmod-inet-diag', 'kmod-nft-tproxy', 'kmod-tun',
+                *(f'{name} - 1-r1\n' for name in ('ip-full', 'kmod-inet-diag', 'kmod-nft-tproxy', 'kmod-tun',
                                                     'luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn',
                                                     'sing-box-tiny'))]
         if board != 'linksys_homewrk':
@@ -70,6 +70,7 @@ docker() { [ "$*" = 'stop DK' ]; }
                 ('symlink', 'Invalid device manifest: linksys_homewrk'),
                 ('wrong-board', 'Invalid device manifest: linksys_homewrk'),
                 ('image-missing', 'Firmware images invalid:'),
+                ('missing-ip-full', 'missing native proxy packages: ip-full'),
                 ('missing-tun', 'missing native proxy packages: kmod-tun'),
                 ('missing-tiny', 'missing native proxy packages: sing-box-tiny'),
                 ('full-core', 'unexpected full sing-box package')):
@@ -97,6 +98,8 @@ docker() { [ "$*" = 'stop DK' ]; }
                         home.write_bytes((manifests / 'linksys_mx4200v1.manifest').read_bytes())
                     elif fault == 'image-missing':
                         (output / IMAGE).unlink()
+                    elif fault == 'missing-ip-full':
+                        home.write_text(home.read_text().replace('ip-full - 1-r1\n', ''))
                     elif fault == 'missing-tun':
                         home.write_text(home.read_text().replace('kmod-tun - 1-r1\n', ''))
                     elif fault == 'missing-tiny':

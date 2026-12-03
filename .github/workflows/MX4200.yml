@@ -187,7 +187,7 @@ jobs:
             cd "$DK_OPENWRT"
             umask 022
             git config --global tar.umask 0022
-            make download -j8
+            make download -j8 CONFIG_SING_BOX_BUILD_NAIVE_OUTBOUND=
           '
         }
         matched=${RESTORED_DL_KEY:-}
@@ -252,7 +252,10 @@ jobs:
           trap "$CCACHE -d /ghcache -sz ||:" EXIT
           started=$SECONDS
           status=0
-          make -j$(($(nproc) + 1)) || make -j1 V=s || status=$?
+          # The shared sing-box target sees the full-only NaiveProxy default.
+          # Ignore it for this Tiny-only build without changing the feed recipe.
+          naive=CONFIG_SING_BOX_BUILD_NAIVE_OUTBOUND=
+          make -j$(($(nproc) + 1)) "$naive" || make -j1 V=s "$naive" || status=$?
           printf "Build timing: world=%ss status=%s\n" "$((SECONDS - started))" "$status"
           exit "$status"
         '
@@ -301,7 +304,6 @@ jobs:
           esac
           VERSION="${DEVICE}-ImmortalWrt-r${WRT_REV}-${WRT_DATE/-/_}"
           printf '%s\n' "$VERSION" > "firmware/$GROUP/version.txt"
-          printf '%s\n' "$VERSION" > "firmware/$GROUP/title.txt"
           RELEASE_NOTES="firmware/$GROUP/release-notes.md"
           cat > "$RELEASE_NOTES" <<EOF
         ## $MODELS ImmortalWrt
@@ -526,7 +528,6 @@ jobs:
             prefix = f'{device}-ImmortalWrt-{revision}-'
             if (not tag.startswith(prefix)
                     or not re.fullmatch(r'\d{2}\.\d{2}\.\d{2}_\d{2}\.\d{2}\.\d{2}', tag.removeprefix(prefix))
-                    or (directory / 'title.txt').read_text().strip() != tag
                     or not (directory / 'release-notes.md').is_file()):
                 raise ValueError('Invalid staged release identity: ' + group)
             suffixes.append(tag.removeprefix(prefix))
