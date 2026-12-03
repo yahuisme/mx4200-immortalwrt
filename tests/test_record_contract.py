@@ -26,8 +26,6 @@ def external_provenance_fixture():
     packages = {
         'eamonxg': ['luci-theme-aurora', 'luci-app-aurora-config',
                     'luci-i18n-aurora-config-zh-cn'],
-        'immortalwrt_luci': ['luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn'],
-        'immortalwrt_packages': ['sing-box-tiny'],
     }
     return {
         'version': 1,

@@ -31,14 +31,11 @@ CONFIG_PACKAGE_luci-i18n-cpufreq-zh-cn=y
 CONFIG_PACKAGE_luci-app-ttyd=y
 CONFIG_PACKAGE_luci-app-wol=y
 
-# HomeProxy、简体中文和 Tiny 从 ImmortalWrt 签名 APK 预装，不构建同名包
-CONFIG_PACKAGE_luci-app-homeproxy=n
-CONFIG_PACKAGE_luci-i18n-homeproxy-zh-cn=n
+# 从官方 feed 随固件编译，与 ttyd 一样使用默认软件源更新
+CONFIG_PACKAGE_luci-app-homeproxy=y
+CONFIG_PACKAGE_luci-i18n-homeproxy-zh-cn=y
+CONFIG_PACKAGE_sing-box-tiny=y
 CONFIG_PACKAGE_sing-box=n
-CONFIG_PACKAGE_sing-box-tiny=n
-CONFIG_PACKAGE_openwrt-keyring=y
-CONFIG_PACKAGE_ucode-mod-digest=y
-CONFIG_PACKAGE_kmod-inet-diag=y
 CONFIG_PACKAGE_kmod-tun=y
 CONFIG_PACKAGE_kmod-nft-tproxy=y
 # 保留命令行下载工具，不依赖 HomeProxy 间接选择

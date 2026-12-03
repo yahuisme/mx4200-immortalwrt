@@ -18,7 +18,7 @@ import unittest
 from unittest.mock import patch
 
 from installed_rootfs import roots
-from scripts.external_packages import REPOSITORIES, installed_packages
+from scripts.external_packages import installed_packages
 
 ROOT = Path(__file__).resolve().parents[1]
 MENUS = ROOT / 'user/default/files/usr/share/luci/menu.d'
@@ -98,12 +98,18 @@ def installed_source(root, record=None):
         external = record.get('external_packages') or {}
         feeds = [row for row in external.get('repositories', []) if row.get('name') == 'immortalwrt_luci']
         proxy = [row for row in external.get('packages', []) if row.get('name') == 'luci-app-homeproxy']
-        assert (len(feeds) == 1 and feeds[0].get('url') == OFFICIAL_PROXY_URL and len(proxy) == 1
-                and proxy[0].get('repository') == 'immortalwrt_luci'
-                and proxy[0].get('version') in OFFICIAL_PROXY_APKS
-                and proxy[0].get('sha256') == OFFICIAL_PROXY_APKS[proxy[0]['version']]), 'Unreviewed HomeProxy menu source'
-        assert installed_packages(root).get('luci-app-homeproxy') == proxy[0]['version'], (
-            'installed HomeProxy version does not match signed APK')
+        version = installed_packages(root).get('luci-app-homeproxy', '')
+        if feeds or proxy:  # Historical build that embedded the official prebuilt APK.
+            assert (len(feeds) == 1 and feeds[0].get('url') == OFFICIAL_PROXY_URL and len(proxy) == 1
+                    and proxy[0].get('repository') == 'immortalwrt_luci'
+                    and proxy[0].get('version') in OFFICIAL_PROXY_APKS
+                    and proxy[0].get('sha256') == OFFICIAL_PROXY_APKS[proxy[0]['version']]), 'Unreviewed HomeProxy menu source'
+            assert version == proxy[0]['version'], 'installed HomeProxy version does not match signed APK'
+        else:
+            # The exact official feed revision ships the same HomeProxy menu;
+            # the production depth-one checkout uses that revision in the package version.
+            assert revision == SAME_SNAPSHOT_MENUS[0] and re.fullmatch(
+                r'[0-9]+\.[0-9]+\.[0-9]+~' + revision[:7], version), 'Unreviewed HomeProxy menu source'
     else:
         assert (len(custom) == 1 and custom[0].get('url') == 'https://github.com/yahuisme/packages.git'
                 and custom[0].get('sha') in reviewed), 'Unreviewed HomeProxy menu source'
@@ -359,6 +365,12 @@ class MenuOrderTests(unittest.TestCase):
             db.write_text(base + 'P:luci-app-homeproxy\nV:20261130-r1\n\n')
             with self.assertRaisesRegex(AssertionError, 'installed HomeProxy version'):
                 installed_source(root, record)
+            native = dict(record, external_packages=dict(repositories=[dict(name='eamonxg')], packages=[]))
+            db.write_text(base + f'P:luci-app-homeproxy\nV:26.328.10257~{luci[:7]}\n\n')
+            self.assertEqual(installed_source(root, native), source_menus(SNAPSHOT_LUCI))
+            db.write_text(base + f'P:luci-app-homeproxy\nV:{version}\n\n')
+            with self.assertRaisesRegex(AssertionError, 'Unreviewed HomeProxy menu source'):
+                installed_source(root, native)
 
     def test_stable_and_snapshot_contracts_keep_all_source_checks(self):
         stable = source_menus(STABLE_LUCI)
@@ -392,9 +404,7 @@ class MenuOrderTests(unittest.TestCase):
                     'luci-app-aurora.json', 'luci-app-cpufreq.json'}
         self.assertEqual(set(self.source), expected)
         recipe = (ROOT / 'user/default/config.diff').read_text()
-        self.assertIn('luci-app-homeproxy', REPOSITORIES['immortalwrt_luci']['packages'])
-        self.assertIn('CONFIG_PACKAGE_luci-app-homeproxy=n', recipe.splitlines())
-        for package in ('ttyd', 'wol', 'advanced-reboot', 'cpufreq'):
+        for package in ('homeproxy', 'ttyd', 'wol', 'advanced-reboot', 'cpufreq'):
             self.assertIn('CONFIG_PACKAGE_luci-app-' + package + '=y', recipe)
         self.assertEqual(set(self.source[PROXY_MENU]),
                          {PARENT, *(PARENT + '/' + n for n in ('client', 'node', 'server', 'status'))})

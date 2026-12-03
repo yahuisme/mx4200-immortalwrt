@@ -15,16 +15,14 @@ try:
     from .build_profile import load
     from .firmware_images import collect as collect_images
     from .external_packages import (ADVANCED_REBOOT_PACKAGES, ARCH, DEVICE_MANIFESTS,
-                                    FORMAL_BOARDS, PACKAGE_ROW, PROXY_KERNEL_PACKAGES,
-                                    PROXY_PACKAGE_NAMES, REPOSITORIES)
+                                    FORMAL_BOARDS, NATIVE_PROXY_PACKAGES, PACKAGE_ROW, REPOSITORIES)
 except ImportError:
     # Also support direct execution and importlib file-based test loaders.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from build_profile import load
     from firmware_images import collect as collect_images
     from external_packages import (ADVANCED_REBOOT_PACKAGES, ARCH, DEVICE_MANIFESTS,
-                                   FORMAL_BOARDS, PACKAGE_ROW, PROXY_KERNEL_PACKAGES,
-                                   PROXY_PACKAGE_NAMES, REPOSITORIES)
+                                   FORMAL_BOARDS, NATIVE_PROXY_PACKAGES, PACKAGE_ROW, REPOSITORIES)
 
 
 def validate_external(record):
@@ -72,7 +70,7 @@ def validate_external(record):
     return record
 
 
-def validate_device_manifest(data, board, external):
+def validate_device_manifest(data, board):
     rows = [PACKAGE_ROW.fullmatch(line) for line in data.decode('ascii').split('\n')[:-1]]
     if not data.endswith(b'\n') or not rows or not all(rows):
         raise ValueError('expected nonempty APK name/version rows')
@@ -83,12 +81,11 @@ def validate_device_manifest(data, board, external):
     expected = set() if board == 'linksys_homewrk' else ADVANCED_REBOOT_PACKAGES
     if actual != expected:
         raise ValueError('unexpected Advanced Reboot package inventory for this board')
-    installed = {row[1]: row[2] for row in rows if row is not None}
-    if 'sing-box' in installed or not PROXY_KERNEL_PACKAGES <= installed.keys():
-        raise ValueError('unexpected proxy core or missing proxy kernel packages')
-    if external is not None and any(installed.get(row['name']) != row['version'] for row in external['packages']
-                                    if row['name'] in PROXY_PACKAGE_NAMES):
-        raise ValueError('proxy package does not match signed APK provenance')
+    if 'sing-box' in names:
+        raise ValueError('unexpected full sing-box package')
+    missing = NATIVE_PROXY_PACKAGES.difference(names)
+    if missing:
+        raise ValueError('missing native proxy packages: ' + ', '.join(sorted(missing)))
 
 
 def collect(source, destination, *, require_device_manifests=False):
@@ -175,7 +172,7 @@ def collect(source, destination, *, require_device_manifests=False):
     except (OSError, ValueError) as exc:
         errors.append('External package provenance invalid: ' + str(exc))
     if (source / '.custom-revisions.tsv').exists() or (source / '.custom-revisions.tsv').is_symlink():
-        errors.append('Unexpected custom package provenance; proxy packages must use signed official APKs')
+        errors.append('Unexpected custom package provenance; proxy packages must use official feeds')
     write('revisions.json', json.dumps(revisions, indent=2) + '\n')
 
     targets = source / 'bin/targets'
@@ -217,7 +214,7 @@ def collect(source, destination, *, require_device_manifests=False):
                                 continue
                             raise ValueError('expected a regular, non-symlink file')
                         data = path.read_bytes()
-                        validate_device_manifest(data, board, external)
+                        validate_device_manifest(data, board)
                         archived = Path('device-manifests') / path.name
                         (destination / archived).parent.mkdir(parents=True, exist_ok=True)
                         (destination / archived).write_bytes(data)

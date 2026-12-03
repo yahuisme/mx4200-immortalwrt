@@ -17,10 +17,7 @@ class OfficialMigrationTests(unittest.TestCase):
         self.assertNotRegex('\n'.join(config), r'(?m)^CONFIG_PACKAGE_kmod-qca-nss-.*=[ym]$')
 
     def test_signed_apk_package_selection(self):
-        self.assertEqual(set(REPOSITORIES), {'eamonxg', 'immortalwrt_luci', 'immortalwrt_packages'})
-        self.assertEqual(REPOSITORIES['immortalwrt_luci']['packages'],
-                         ['luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn'])
-        self.assertEqual(REPOSITORIES['immortalwrt_packages']['packages'], ['sing-box-tiny'])
+        self.assertEqual(set(REPOSITORIES), {'eamonxg'})
         self.assertEqual(REPOSITORIES['eamonxg']['packages'], [
             'luci-theme-aurora', 'luci-app-aurora-config', 'luci-i18n-aurora-config-zh-cn',
         ])
@@ -72,8 +69,7 @@ class OfficialMigrationTests(unittest.TestCase):
 
     def test_optional_donor_components_follow_official_defaults(self):
         config = (ROOT / 'user/default/config.diff').read_text().splitlines()
-        # External signed APKs are not source selectors. Their runtime and
-        # kernel dependencies must already be available in the local rootfs.
+        # Only Aurora comes from outside the native feed build.
         positive = {line.split('=', 1)[0].removeprefix('CONFIG_PACKAGE_')
                     for line in config if line.startswith('CONFIG_PACKAGE_')
                     and line.endswith('=y')}
@@ -81,15 +77,14 @@ class OfficialMigrationTests(unittest.TestCase):
             'luci', 'autocore', 'luci-app-advanced-reboot',
             'luci-app-cpufreq', 'luci-i18n-cpufreq-zh-cn',
             'luci-app-ttyd', 'luci-app-wol', 'curl',
-            'openwrt-keyring', 'ucode-mod-digest',
-            'kmod-nft-tproxy', 'kmod-inet-diag', 'kmod-tun',
+            'luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box-tiny',
+            'kmod-nft-tproxy', 'kmod-tun',
         })
         curl = [line for line in config if line.startswith('CONFIG_PACKAGE_curl=')
                 or line == '# CONFIG_PACKAGE_curl is not set']
         self.assertEqual(curl, ['CONFIG_PACKAGE_curl=y'])
         self.assertIn('CONFIG_PACKAGE_luci-app-attendedsysupgrade=n', config)
-        for package in ('luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box-tiny', 'sing-box'):
-            self.assertIn('CONFIG_PACKAGE_' + package + '=n', config)
+        self.assertIn('CONFIG_PACKAGE_sing-box=n', config)
         for package in ('luci-theme-aurora', 'luci-app-aurora-config',
                         'luci-i18n-aurora-config-zh-cn'):
             self.assertFalse(any(line.startswith('CONFIG_PACKAGE_' + package + '=')
@@ -116,9 +111,10 @@ class OfficialMigrationTests(unittest.TestCase):
                         'luci-i18n-firewall-zh-cn', 'luci-i18n-package-manager-zh-cn',
                         'kmod-usb3', 'kmod-usb-storage', 'curl', 'etherwake', 'ttyd',
                         'firewall4', 'kmod-tun', 'kmod-inet-diag', 'kmod-nft-tproxy',
-                        'openwrt-keyring', 'ucode-mod-digest'):
+                        'openwrt-keyring', 'ucode-mod-digest',
+                        'luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box-tiny'):
             self.assertIn('CONFIG_PACKAGE_' + package + '=y', config)
-        for package in ('luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box-tiny', 'sing-box',
+        for package in ('sing-box',
                         'kmod-bonding', 'proto-bonding', 'kmod-fs-btrfs', 'kmod-fuse',
                         'kmod-wireguard', 'kmod-inet-mptcp-diag', 'kmod-mtd-rw',
                         'kmod-tcp-bbr',

@@ -28,9 +28,9 @@ def write_device_manifests_fixture(base):
     directory.mkdir()
     for board in BOARDS:
         rows = ['base-files - 1.0-r1\n', 'curl - 8.1-r1\n',
-                *(f'{name} - 1-r1\n' for name in ('kmod-inet-diag', 'kmod-nft-tproxy', 'kmod-tun')),
-                *(f"{row['name']} - {row['version']}\n" for row in external_provenance_fixture()['packages']
-                  if row['repository'].startswith('immortalwrt_'))]
+                *(f'{name} - 1-r1\n' for name in ('kmod-inet-diag', 'kmod-nft-tproxy', 'kmod-tun',
+                                                    'luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn',
+                                                    'sing-box-tiny'))]
         if board != 'linksys_homewrk':
             rows.extend(('luci-app-advanced-reboot - 1-r1\n',
                          'luci-i18n-advanced-reboot-zh-cn - 1-r1\n'))
@@ -70,8 +70,9 @@ docker() { [ "$*" = 'stop DK' ]; }
                 ('symlink', 'Invalid device manifest: linksys_homewrk'),
                 ('wrong-board', 'Invalid device manifest: linksys_homewrk'),
                 ('image-missing', 'Firmware images invalid:'),
-                ('missing-tun', 'missing proxy kernel packages'),
-                ('wrong-tiny', 'proxy package does not match signed APK provenance')):
+                ('missing-tun', 'missing native proxy packages: kmod-tun'),
+                ('missing-tiny', 'missing native proxy packages: sing-box-tiny'),
+                ('full-core', 'unexpected full sing-box package')):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 output, _ = safety.ReleaseTests().fixture(base)
@@ -98,8 +99,10 @@ docker() { [ "$*" = 'stop DK' ]; }
                         (output / IMAGE).unlink()
                     elif fault == 'missing-tun':
                         home.write_text(home.read_text().replace('kmod-tun - 1-r1\n', ''))
-                    elif fault == 'wrong-tiny':
-                        home.write_text(home.read_text().replace('sing-box-tiny - 1.0-fixture-r1', 'sing-box-tiny - 2-r1'))
+                    elif fault == 'missing-tiny':
+                        home.write_text(home.read_text().replace('sing-box-tiny - 1-r1\n', ''))
+                    elif fault == 'full-core':
+                        home.write_text(''.join(sorted(home.read_text().splitlines(keepends=True) + ['sing-box - 1-r1\n'])))
                 result = subprocess.run(['bash', '-e', '-c', shell], cwd=base, capture_output=True, text=True,
                                         env=dict(os.environ, DK_OPENWRT=tmp, IMAGE_ID='sha256:' + 'a'*64,
                                                  BUILDER_FINGERPRINT='b'*64,
