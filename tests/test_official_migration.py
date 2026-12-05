@@ -78,7 +78,7 @@ class OfficialMigrationTests(unittest.TestCase):
             'luci-app-cpufreq', 'luci-i18n-cpufreq-zh-cn',
             'luci-app-ttyd', 'luci-app-wol', 'curl',
             'luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box-tiny',
-            'kmod-nft-tproxy', 'kmod-tun', 'ip-full',
+            'kmod-nft-tproxy', 'kmod-tun', 'kmod-tcp-bbr', 'ip-full',
         })
         curl = [line for line in config if line.startswith('CONFIG_PACKAGE_curl=')
                 or line == '# CONFIG_PACKAGE_curl is not set']
@@ -110,14 +110,13 @@ class OfficialMigrationTests(unittest.TestCase):
         for package in ('luci-app-firewall', 'luci-app-package-manager', 'autocore',
                         'luci-i18n-firewall-zh-cn', 'luci-i18n-package-manager-zh-cn',
                         'kmod-usb3', 'kmod-usb-storage', 'curl', 'etherwake', 'ttyd',
-                        'firewall4', 'kmod-tun', 'kmod-inet-diag', 'kmod-nft-tproxy', 'ip-full',
+                        'firewall4', 'kmod-tun', 'kmod-inet-diag', 'kmod-nft-tproxy', 'kmod-tcp-bbr', 'ip-full',
                         'openwrt-keyring', 'ucode-mod-digest',
                         'luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box-tiny'):
             self.assertIn('CONFIG_PACKAGE_' + package + '=y', config)
         for package in ('sing-box',
                         'kmod-bonding', 'proto-bonding', 'kmod-fs-btrfs', 'kmod-fuse',
                         'kmod-wireguard', 'kmod-inet-mptcp-diag', 'kmod-mtd-rw',
-                        'kmod-tcp-bbr',
                         'exfat-fsck', 'exfat-mkfs', 'fdisk', 'gdisk', 'smartmontools',
                         'smartmontools-drivedb', 'iperf3', 'htop',
                         'openssh-keygen', 'openssh-sftp-server', 'openssl-util',

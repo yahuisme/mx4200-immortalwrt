@@ -101,7 +101,8 @@ jobs:
           mountpoint $DK_BIN || { echo "::error::not mounted" >&2; exit 1; }
           ln -sT "$DK_BIN" bin
           ln -sT /dlcache dl
-          cp -f feeds.conf.default feeds.conf
+          # The official Snapshot does not publish an APK index for this unused feed.
+          sed -E "/^[[:space:]]*src-[^[:space:]]+[[:space:]]+video([[:space:]]|$)/d" feeds.conf.default > feeds.conf
           ./scripts/feeds update -a >/dev/null || { echo "::error::feeds update failed"; exit 1; }
           ./scripts/feeds install -a >/dev/null || { echo "::error::feeds install failed"; exit 1; }
           cp $DK_PROFILE/config.diff .config

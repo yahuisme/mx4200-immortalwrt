@@ -43,6 +43,7 @@ Aurora 主题和配置插件使用 [Aurora 项目签名的 APK](https://github.c
 - 管理地址：`192.168.10.1`
 - 登录：`root`，初始密码留空；首次登录后请设置管理员密码
 - 主机名随型号设置，时区为 `Asia/Hong_Kong`
+- 路由器本机的 TCP 拥塞控制默认使用 BBR
 - Wi-Fi 名称：MX4200v1/v2 为 `MX4200`；MX4300、HomeWRK 为 `MX4300`
 - Wi-Fi 密码：`12345678`
 

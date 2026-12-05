@@ -406,7 +406,7 @@ def verify_device(root, source, *boards):
     root = Path(root)
     installed = installed_packages(root, strict=True)
     verify_advanced_reboot(root, 'homewrk' if homewrk else 'other', installed)
-    verify_snapshot_payload(root)
+    verify_snapshot_payload(root, installed)
     manifest = ''.join(f'{name} - {version}\n' for name, version in sorted(installed.items()))
     destination = Path(source) / DEVICE_MANIFESTS
     destination.mkdir(exist_ok=True)
@@ -427,7 +427,13 @@ def require_payload(root, name, mode, label):
         raise ValueError(f'Invalid {label} file: {name}')
 
 
-def verify_snapshot_payload(root):
+def verify_snapshot_payload(root, installed):
+    if 'kmod-tcp-bbr' not in installed:
+        raise ValueError('Missing BBR package: kmod-tcp-bbr')
+    bbr = 'etc/sysctl.d/12-tcp-bbr.conf'
+    require_payload(root, bbr, 0o444, 'BBR default')
+    if 'net.ipv4.tcp_congestion_control=bbr' not in (root / bbr).read_text().splitlines():
+        raise ValueError('Missing native BBR default: ' + bbr)
     acl_name = 'usr/share/rpcd/acl.d/luci-app-homeproxy.json'
     for name, mode in (
         ('usr/libexec/ip-full', 0o555),
@@ -456,6 +462,8 @@ def verify_snapshot_payload(root):
     require_payload(root, name, 0o444, 'official APK repository')
     active = (root / name).read_text().splitlines()
     base = 'https://downloads.immortalwrt.org/snapshots/'
+    if base + f'packages/{ARCH}/video/packages.adb' in active:
+        raise ValueError('Unexpected video APK repository')
     paths = ['targets/qualcommax/ipq807x/packages',
              *(f'packages/{ARCH}/{feed}' for feed in ('base', 'luci', 'packages'))]
     for entry in paths:

@@ -29,11 +29,15 @@ class RevisionLogTests(unittest.TestCase):
                                'qca_edma.h': b'#define EDMA_RX_RING_SIZE\t2048\n'}
                 for name, content in native_edma.items():
                     (source / driver / name).write_bytes(content)
-                (source / 'feeds.conf.default').write_text('# fixture\n')
+                native_feeds = ('# fixture\nsrc-git luci https://example.invalid/luci.git\n'
+                                'src-git video https://example.invalid/video.git\n'
+                                'src-git video-extra https://example.invalid/video-extra.git\n')
+                (source / 'feeds.conf.default').write_text(native_feeds)
                 (profile / 'config.diff').write_text('CONFIG_TEST=y\n')
                 (profile / 'custom.sh').write_text('[ "$FAIL" != custom ] || exit 19\n')
                 feeds = source / 'scripts/feeds'
                 feeds.write_text('#!/bin/bash\nprintf "feeds %s\\n" "$*" >> "$LOG"\n'
+                                 'if grep -Eq "^[[:space:]]*src-[^[:space:]]+[[:space:]]+video[[:space:]]" feeds.conf; then exit 21; fi\n'
                                  '[ "$1" != "$FAIL" ] || exit 19\n'
                                  'if [ "$1" = update ]; then\n'
                                  '  mkdir -p feeds\n'
@@ -103,6 +107,10 @@ class RevisionLogTests(unittest.TestCase):
                     self.assertFalse((base / 'output').exists())
                 else:
                     self.assertIn(env['SOURCE_SHA'], result.stdout)
+                    self.assertEqual((source / 'feeds.conf.default').read_text(), native_feeds)
+                    self.assertEqual((source / 'feeds.conf').read_text(), ''.join(
+                        line for line in native_feeds.splitlines(keepends=True)
+                        if not line.startswith('src-git video ')))
                     for name, content in native_edma.items():
                         self.assertEqual((source / driver / name).read_bytes(), content)
                     self.assertEqual((base / 'build-record/source-revision.txt').read_text().strip(), 'r2-' + git(source, 'rev-parse', '--short', 'HEAD'))

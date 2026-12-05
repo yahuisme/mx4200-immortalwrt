@@ -138,6 +138,10 @@ python3() {
             caldata = root / 'package/base-files/files/lib/functions/caldata.sh'
             caldata.parent.mkdir(parents=True)
             caldata.write_bytes((ROOT / 'tests/fixtures/ath11k-caldata-helper.sh').read_bytes())
+            mirrors = root / 'scripts/projectsmirrors.json'
+            mirrors.parent.mkdir()
+            mirror_bytes = b'{"@GNU":[\n "https://mirrors.ustc.edu.cn/gnu",\n "https://ftp.gnu.org/gnu"\n]}\n'
+            mirrors.write_bytes(mirror_bytes)
             env = dict(os.environ, DK_OPENWRT=tmp, LOG=str(root / 'calls'),
                        HOMEWRK_HELPER=str(ROOT / 'scripts/homewrk_dts.py'),
                        REAL_EXTERNAL=str(ROOT / 'scripts/external_packages.py'))
@@ -191,6 +195,7 @@ python3() {
                                  '\tlocal target=${1:-/lib/firmware/$FIRMWARE}\n', 1))
             self.assertEqual(tempinfo.read_bytes(),
                              (ROOT / 'tests/fixtures/tempinfo.sh').read_bytes())
+            self.assertEqual(mirrors.read_bytes(), mirror_bytes)
             self.assertFalse((root / 'feeds/packages/libs/gnutls/Makefile').exists())
 
 

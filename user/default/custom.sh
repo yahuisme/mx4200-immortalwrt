@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 export WRT_SSID=MX4200 WRT_WORD=12345678 WRT_IP=192.168.10.1
-# Reject unreviewed sources before mirror, package or provenance writes.
+# Reject unreviewed sources before package or provenance writes.
 python3 /cache-scripts/external_packages.py preflight "$DK_OPENWRT"
 python3 /cache-scripts/homewrk_dts.py "$DK_OPENWRT"
 bash /cache-scripts/ttyd_compat.sh "$DK_OPENWRT"
@@ -21,10 +21,6 @@ if text.count(old) == 1:
 elif text.count(new) != 1:
     raise SystemExit('Unsupported ath11k caldata helper boundary')
 PY
-# Keep mirror selection and firmware customization independent of the runner.
-if [ -f scripts/projectsmirrors.json ]; then
-    sed -i '/.cn\//d; /tencent/d; /aliyun/d' scripts/projectsmirrors.json
-fi
 bash /cache-scripts/packages.sh "$DK_OPENWRT"
 python3 /cache-scripts/external_packages.py prepare "$DK_OPENWRT"
 bash /cache-scripts/settings.sh
