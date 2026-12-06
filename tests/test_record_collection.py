@@ -122,6 +122,8 @@ docker() { [ "$*" = 'stop DK' ]; }
                 else:
                     self.assertFalse(errors)
                 data = json.loads((record / 'build.json').read_text())
+                self.assertEqual(data['config'], {'path': 'final.config', 'digest': 'sha256:' +
+                                 hashlib.sha256((record / 'final.config').read_bytes()).hexdigest()})
                 package_manifests = data['package_manifests']
                 self.assertEqual(package_manifests['common'], ['targets/qualcommax/ipq807x/fixture.manifest'])
                 self.assertEqual((record / 'targets/qualcommax/ipq807x/fixture.manifest').read_text(),

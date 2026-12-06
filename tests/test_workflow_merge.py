@@ -12,7 +12,7 @@ record() { printf '%s\n' "$1" >> "$LOG"; [ "$FAIL" != "$1" ]; }
 tar() { record "extract:$3"; }
 sudo() {
     case "$1" in
-        python3) record snapshot;;
+        python3) record snapshot && printf 'matched-key=\n';;
         *) return 99;;
     esac
 }
@@ -69,7 +69,8 @@ class WorkflowMergeTests(unittest.TestCase):
                 if fail == 'missing-config':
                     (base / 'user/default/config.diff').unlink()
                 env = dict(os.environ, FAIL=fail, LOG=str(base/'calls'), RUNNER_TEMP=tmp,
-                           GITHUB_ENV=str(base/'env'), DK_USER='/bld/user', DK_BIN='/bld/bin')
+                           GITHUB_ENV=str(base/'env'), GITHUB_OUTPUT=str(base/'output'),
+                           DK_USER='/bld/user', DK_BIN='/bld/bin')
                 env.pop('IMAGE_ID', None)
                 env.pop('BUILDER_FINGERPRINT', None)
                 result = subprocess.run(['bash', '-eo', 'pipefail', '-c',
@@ -80,6 +81,7 @@ class WorkflowMergeTests(unittest.TestCase):
                 self.assertEqual(calls, want, result.stderr)
                 self.assertEqual(result.returncode == 0, not fail, result.stderr)
                 if not fail:
+                    self.assertEqual((base/'output').read_text(), 'matched-key=\n')
                     self.assertEqual((base/'env').read_text(),
                                      f'IMAGE_ID=sha256:{1:064d}\nBUILDER_FINGERPRINT={2:064d}\n')
                     self.assertIn('exec docker exec', (base/'docker_exec').read_text())

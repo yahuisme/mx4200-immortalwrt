@@ -91,7 +91,7 @@ class DownloadWorkflowTests(unittest.TestCase):
             if corrupt:
                 (root / 'dl/bad.tar').write_bytes(b'wrong cached bytes')
             values = {'steps.tb_repair.outputs.save': 'true', 'steps.tc_restore.outputs.hit': tc, 'steps.tb_restore.outputs.hit': tb,
-                      'steps.dl_restore.outputs.matched-key': restored,
+                      'steps.environment.outputs.matched-key': restored,
                       'steps.inputs.outputs.key': 'tc-fixture', 'steps.tb_inputs.outputs.key': 'tb-fixture'}
             env = dict(os.environ, DK_OPENWRT=tmp, TC=tc, TB=tb, LOG=str(root / 'calls'),
                        GITHUB_OUTPUT=str(root / 'output'),
@@ -190,7 +190,7 @@ class DownloadWorkflowTests(unittest.TestCase):
             env = dict(os.environ, DK_OPENWRT=tmp, LOG=str(root / 'calls'), FAIL_DOWNLOAD='false',
                        EXPECTED_UMASK='0022', GITHUB_OUTPUT=str(root / 'output'))
             item = step('Download sources')
-            values = {'steps.dl_restore.outputs.matched-key': ''}
+            values = {'steps.environment.outputs.matched-key': ''}
             result = subprocess.run(['bash', '-e', '-c', PREFIX + item['run']],
                                     cwd=root, env=dict(env, **render_env(item, values)), text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)

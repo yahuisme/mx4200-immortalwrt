@@ -158,7 +158,8 @@ class WorkflowTests(unittest.TestCase):
             env = dict(os.environ, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(output))
             def run(name):
                 item = step(name)
-                values = {'steps.download.outputs.matched-key': 'dl-v1-mx4200-arm64.old'}
+                values = {'steps.dl_restore.outputs.matched-key': 'dl-v1-mx4200-arm64.old',
+                      'steps.download.outputs.matched-key': 'dl-v1-mx4200-arm64.old'}
                 block = render(item['run'], values)
                 if name == 'Prepare build environment':
                     block = block.split('[ -f "user/default/config.diff" ]', 1)[0]
@@ -167,12 +168,12 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
             run('Prepare build environment')
             run('Check download cache changes')
-            self.assertEqual(output.read_text(), 'save=false\n')
+            self.assertEqual(output.read_text(), 'matched-key=dl-v1-mx4200-arm64.old\nsave=false\n')
             module = dl / 'go-mod-cache/module.zip'
             module.parent.mkdir()
             module.write_bytes(b'added during compile')
             run('Check download cache changes')
-            self.assertEqual(output.read_text(), 'save=false\nsave=true\n')
+            self.assertEqual(output.read_text(), 'matched-key=dl-v1-mx4200-arm64.old\nsave=false\nsave=true\n')
 
     def test_cache_restore_contract(self):
         tc = step('tc')
@@ -273,22 +274,37 @@ class WorkflowTests(unittest.TestCase):
                                         text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn('hit=true\n', (base / 'restore-output').read_text())
-                block = step('Prepare build environment')['run'].split('[ -f "user/default/config.diff" ]', 1)[0]
+                environment = step('Prepare build environment')
+                block = environment['run'].split('[ -f "user/default/config.diff" ]', 1)[0]
+                key = 'dl-v1-mx4200-arm64.previous'
                 result = subprocess.run(['bash', '-eo', 'pipefail', '-c', 'sudo() { "$@"; };\n' + block],
-                                        cwd=base, env=env, text=True, capture_output=True)
+                                        cwd=base, env=dict(env, **render_env(environment, {
+                                            'steps.dl_restore.outputs.matched-key': key})),
+                                        text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 before = json.loads((base / 'dlcache-before.json').read_text())
                 self.assertEqual(before['files'], 0 if corrupt else 1)
                 self.assertEqual(len(list(dl.iterdir())), 0 if corrupt else 1)
                 if corrupt:
                     self.assertIn('unsupported linked download', result.stderr)
+                output = base / 'output'
+                matched = output.read_text() if output.exists() else ''
+                effective_key = '' if corrupt else key
+                self.assertEqual(matched, f'matched-key={effective_key}\n')
+                download_env = render_env(step('Download sources'), {
+                    'steps.dl_restore.outputs.matched-key': key,
+                    'steps.environment.outputs.matched-key': effective_key})
+                self.assertEqual(download_env['RESTORED_DL_KEY'], effective_key)
+                # A freshly downloaded replacement must reseed a rejected tree.
+                if corrupt:
+                    (dl / 'restored.tar').write_bytes(b'valid input')
                 item = step('Check download cache changes')
-                values = {'steps.download.outputs.matched-key': 'dl-v1-mx4200-arm64.previous'}
+                values = {'steps.download.outputs.matched-key': download_env['RESTORED_DL_KEY']}
                 check = render(item['run'], values)
                 result = subprocess.run(['bash', '-eo', 'pipefail', '-c', 'sudo() { "$@"; };\n' + check],
                                         cwd=base, env=dict(env, **render_env(item, values)), text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual((base / 'output').read_text(), 'save=false\n')
+                self.assertEqual(output.read_text(), matched + f'save={str(corrupt).lower()}\n')
 
     def test_unpack_creates_download_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -296,9 +312,10 @@ class WorkflowTests(unittest.TestCase):
             block = block.split('[ -f "user/default/config.diff" ]', 1)[0]
             stub = 'sudo() { printf "%s\\n" "$*"; };\n'
             result = subprocess.run(['bash', '-e', '-c', stub + block], cwd=tmp,
+                                    env=dict(os.environ, GITHUB_OUTPUT=str(Path(tmp) / 'output')),
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn('dlcache.py prepare', result.stdout)
+            self.assertIn('dlcache.py prepare', (Path(tmp) / 'output').read_text())
 
     def test_cache_save_cleanup_order_and_failure_gates(self):
         workflow = yaml.safe_load(WORKFLOW.read_text())

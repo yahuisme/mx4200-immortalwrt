@@ -9,6 +9,9 @@ import subprocess
 import sys
 from urllib.parse import quote
 
+API_TIMEOUT = 30
+ASSET_TIMEOUT = '120s'
+
 try:
     from .build_profile import load
 except ImportError:
@@ -45,10 +48,10 @@ def expected_commit():
 def tag_ref(endpoint, allow_missing):
     args = ['gh', 'api', endpoint]
     if not allow_missing:
-        return json.loads(subprocess.check_output(args))
+        return json.loads(subprocess.check_output(args, timeout=API_TIMEOUT))
     # Distinguish a confirmed absent ref from transport, auth or API failures.
     # gh --include writes the status line followed by headers and the JSON body.
-    response = subprocess.run([*args, '--include'], stdout=subprocess.PIPE)
+    response = subprocess.run([*args, '--include'], stdout=subprocess.PIPE, timeout=API_TIMEOUT)
     headers, separator, body = response.stdout.partition(b'\r\n\r\n')
     status = re.fullmatch(rb'HTTP/\d(?:\.\d)? (\d{3})(?: [^\r\n]*)?',
                           headers.splitlines()[0] if headers else b'')
@@ -88,7 +91,7 @@ def verify_tag(tag, repository, workflow_sha, allow_missing=False):
         if len(seen) > 10:
             raise ValueError('Release tag chain exceeds dereference limit')
         target = json.loads(subprocess.check_output([
-            'gh', 'api', f'repos/{repository}/git/tags/{sha}'])).get('object')
+            'gh', 'api', f'repos/{repository}/git/tags/{sha}'], timeout=API_TIMEOUT)).get('object')
 
 
 def verify(tag, inventory, group, *, draft_url=None, expected_id=None):
@@ -105,7 +108,7 @@ def verify(tag, inventory, group, *, draft_url=None, expected_id=None):
         if slug != tag and not re.fullmatch(r'untagged-[0-9a-f]+', slug):
             raise ValueError('Unexpected uploaded draft URL: ' + tag)
     release = json.loads(subprocess.check_output([
-        'gh', 'api', f'repos/{repository}/releases/tags/{quote(slug, safe="")}']))
+        'gh', 'api', f'repos/{repository}/releases/tags/{quote(slug, safe="")}'], timeout=API_TIMEOUT))
     release_id = release.get('id')
     if (release.get('tag_name') != tag or release.get('name') != tag
             or type(release_id) is not int or release_id <= 0
@@ -134,14 +137,19 @@ def verify(tag, inventory, group, *, draft_url=None, expected_id=None):
             asset_id = asset.get('id')
             if type(asset_id) is not int or asset_id <= 0:
                 raise ValueError('Missing or invalid release asset ID: ' + name)
-            with subprocess.Popen(['gh', 'api', f'repos/{repository}/releases/assets/{asset_id}',
+            # Bound pipe reads as well as wait(); gh may stall before EOF.
+            with subprocess.Popen(['timeout', '--kill-after=5s', ASSET_TIMEOUT,
+                                   'gh', 'api', f'repos/{repository}/releases/assets/{asset_id}',
                                    '-H', 'Accept: application/octet-stream'], stdout=subprocess.PIPE) as proc:
                 assert proc.stdout is not None
                 downloaded = hashlib.sha256()
                 for chunk in iter(lambda: proc.stdout.read(1024 * 1024), b''):
                     downloaded.update(chunk)
                 actual = 'sha256:' + downloaded.hexdigest()
-                if proc.wait() or actual != digest:
+                status = proc.wait()
+                if status in (124, 137):
+                    raise ValueError('Release asset download timed out: ' + name)
+                if status or actual != digest:
                     raise ValueError('Release asset download mismatch: ' + name)
     state = 'draft' if draft else 'published release'
     print(f'Verified {state} {tag} (ID {release_id}): title, tag commit, asset names, sizes and SHA-256', file=sys.stderr)

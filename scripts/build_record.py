@@ -104,12 +104,14 @@ def collect(source, destination, *, require_device_manifests=False):
         try:
             if not path.is_file() or not path.stat().st_size:
                 errors.append('Missing or empty: ' + str(path))
-                return
+                return False
             target = destination / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, target)
+            return True
         except OSError as exc:
             errors.append(f'Copy failed: {path}: {exc}')
+            return False
 
     def revision(label, path):
         try:
@@ -160,7 +162,7 @@ def collect(source, destination, *, require_device_manifests=False):
             errors.append('Git revision unavailable: feed/' + name)
         else:
             revision('feed/' + name, feed)
-    copy(source / '.config', 'final.config')
+    config_copied = copy(source / '.config', 'final.config')
     provenance = source / '.external-packages/provenance.json'
     copy(provenance, 'external-packages.json')
     for name in ('feeds.conf', 'feeds.conf.default'):
@@ -253,11 +255,12 @@ def collect(source, destination, *, require_device_manifests=False):
     if not all(recipe.values()) or not all(builder.values()):
         warnings.append('Incomplete optional recipe/builder identity')
     config = None
-    try:
-        with (source / '.config').open('rb') as stream:
-            config = dict(path='final.config', digest='sha256:' + hashlib.file_digest(stream, 'sha256').hexdigest())
-    except OSError:
-        pass  # The missing/copy diagnostic was recorded above.
+    if config_copied:
+        try:
+            with (destination / 'final.config').open('rb') as stream:
+                config = dict(path='final.config', digest='sha256:' + hashlib.file_digest(stream, 'sha256').hexdigest())
+        except OSError as exc:
+            errors.append(f'Cannot hash archived final.config: {exc}')
     record = dict(version=1, recipe=recipe, source=next((r for r in revisions if r['name'] == 'source'), None),
                   feeds=[r for r in revisions if r['name'].startswith('feed/')],
                   custom_sources=custom, external_packages=external,

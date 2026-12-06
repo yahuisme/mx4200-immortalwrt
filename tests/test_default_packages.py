@@ -29,6 +29,16 @@ class DefaultPackageTests(unittest.TestCase):
             check(config, metadata)
         self.assertEqual(check(config + 'CONFIG_PACKAGE_nftables-json=y\n', metadata), ['nftables'])
 
+    def test_virtual_name_does_not_select_another_provider(self):
+        first = 'Package: implementation\nProvides: alternative\n'
+        second = 'Package: alternative\nProvides: device-default\n'
+        config = 'CONFIG_MODULE_DEFAULT_device-default=y\nCONFIG_PACKAGE_implementation=y\n'
+        for metadata in (first + second, second + first):
+            with self.subTest(metadata=metadata):
+                with self.assertRaisesRegex(ValueError, 'unavailable device default packages: device-default'):
+                    check(config, metadata)
+                self.assertEqual(check(config + 'CONFIG_PACKAGE_alternative=m\n', metadata), ['device-default'])
+
     def test_explicit_recipe_packages_and_exclusions(self):
         requested = (Path(__file__).resolve().parents[1] / 'user/default/config.diff').read_text()
         config = 'CONFIG_MODULE_DEFAULT_driver=y\nCONFIG_PACKAGE_driver=m\n' + requested

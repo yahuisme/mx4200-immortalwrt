@@ -24,7 +24,7 @@ REF_ENDPOINT = 'repos/fixture/repo/git/ref/tags/'
 MAIN = ['api', 'repos/fixture/repo/git/ref/heads/main', '--jq', '.object.sha']
 LIST_RELEASES = GRAPHQL_API
 STUB = r'''#!/usr/bin/env python3
-import hashlib, json, os, subprocess, sys
+import hashlib, json, os, subprocess, sys, time
 from pathlib import Path
 from urllib.parse import unquote
 ''' + GRAPHQL_STUB + r'''
@@ -100,13 +100,15 @@ if a[0] == 'api' and '/releases/tags/' in a[1]:
     if mode == 'readback': sys.exit(8)
     if mode == 'bad-json': print('{'); sys.exit(0)
     if mode == 'missing': assets.pop()
+    if mode == 'peer-lost-public-asset' and group == 'mx4200' and not draft_read and (root/'public-mx4300-homewrk').exists():
+        assets.pop()
     if mode == 'extra': assets.append(dict(name='metadata.json'))
     if mode == 'name': assets[0]['name'] = 'unexpected.bin'
     if mode == 'duplicate': assets[0] = assets[1]
     if mode == 'size': assets[0]['size'] += 1
     if mode == 'state': assets[0]['state'] = 'new'
     if mode == 'digest': assets[0]['digest'] = 'sha256:wrong'
-    if mode in ('no-digest', 'download-corrupt', 'download-failed'):
+    if mode in ('no-digest', 'download-corrupt', 'download-failed', 'download-stalled'):
         for asset in assets: asset.pop('digest')
     release_id = release_ids[group]
     if not draft_read and mode == 'public-replacement': release_id += 1000
@@ -172,12 +174,20 @@ if a[0] == 'api' and '/releases/assets/' in a[1]:
     assert a[2:] == ['-H','Accept: application/octet-stream']
     asset_id = int(a[1].rsplit('/', 1)[-1])
     sys.stdout.buffer.write(b'wrong content' if mode == 'download-corrupt' else (root/f'asset-{asset_id}').read_bytes())
+    if mode == 'download-stalled':
+        sys.stdout.buffer.flush()
+        (root/'started-asset-stream').touch()
+        time.sleep(4)
     sys.exit(8 if mode == 'download-failed' else 0)
 if a == REST_API and mode == 'rest-omits-current':
     pages = json.loads((root/'rows').read_text())
     print(json.dumps([[row for row in pages[0] if row['id'] not in release_ids.values()]]))
     sys.exit(0)
 if a == GRAPHQL_API:
+    if mode == 'deleted-id-reappears' and (root/'second-id-read').exists():
+        pages = json.loads((root/'rows').read_text())
+        pages[-1].append(dict(id=2, tag_name='Renamed-old-release', draft=True, prerelease=False, published_at=None))
+        print_inventory(pages); sys.exit(0)
     if mode.startswith('pre-delete-') and (root/'old-id-read').exists():
         pages = json.loads((root/'rows').read_text())
         if mode == 'pre-delete-peer-replaced':
@@ -204,6 +214,7 @@ if a[0] == 'api' and a[1].startswith(endpoint) and a[1][len(endpoint):].isdigit(
     assert len(a) == 2
     release_id = int(a[1][len(endpoint):])
     row = next(row for page in json.loads((root/'rows').read_text()) for row in page if row['id'] == release_id)
+    if release_id == 4: (root/'second-id-read').touch()
     if row['tag_name'] == old_tag:
         (root/'old-id-read').touch()
         if mode == 'old-replaced': print('HTTP 404', file=sys.stderr); sys.exit(1)
@@ -351,16 +362,22 @@ def staged_fixture(base):
     images = [dict(name=p.name, size=p.stat().st_size,
                    digest='sha256:' + hashlib.sha256(p.read_bytes()).hexdigest())
               for p in (base/'firmware').glob('*/*') if p.suffix in ('.bin', '.ubi')]
-    (record/'build.json').write_text(json.dumps(dict(images=images)))
+    config = record/'final.config'
+    config.write_text('CONFIG_PACKAGE_curl=y\n')
+    config_hash = hashlib.sha256(config.read_bytes()).hexdigest()
+    (record/'build.json').write_text(json.dumps(dict(images=images, source=dict(sha='a'*40),
+        config=dict(path='final.config', digest='sha256:' + config_hash))))
     metadata = record/'targets/qualcommax/ipq807x/profiles.json'
     metadata.parent.mkdir(parents=True)
-    metadata.write_text(json.dumps(dict(target='qualcommax/ipq807x', version_number='SNAPSHOT', version_code='r123-abcdef', profiles={
+    metadata.write_text(json.dumps(dict(target='qualcommax/ipq807x', version_number='SNAPSHOT', version_code='r123-aaaaaaaaaa', profiles={
         board: dict(images=[dict(name=row['name'], size=row['size'],
                                  sha256=row['digest'].removeprefix('sha256:'),
                                  filesystem='squashfs')
                             for row in images if '-' + board + '-' in row['name']])
         for group in profile['release_groups'].values() for board in group['profiles']
     })))
+    (base/'staged-native.txt').write_text('a'*40 + '\n' + config_hash + '  final.config\n' +
+        hashlib.sha256(metadata.read_bytes()).hexdigest() + '  openwrt_bin/targets/qualcommax/ipq807x/profiles.json\n')
 
     return [rows]
 
@@ -368,6 +385,12 @@ def staged_fixture(base):
 def replay(base, pages, mode='fresh', *, sha='a'*40, git_env=None):
     for name, stub in [('gh', STUB), ('git', GIT_STUB)]:
         (base/name).write_text(stub); (base/name).chmod(0o755)
+    if mode == 'download-stalled':
+        # Keep GitHub stubbed; use the real timeout and a shorter test budget.
+        timeout = shutil.which('timeout')
+        assert timeout is not None
+        (base/'timeout').write_text(f'#!/bin/bash\nexec "{timeout}" "$1" 0.5s "${{@:3}}"\n')
+        (base/'timeout').chmod(0o755)
     (base/'rows').write_text(json.dumps(pages))
     result = subprocess.run(['bash','-e','-c',step('Publish firmware and prune releases')['run']],
         cwd=base, env=dict(os.environ, PATH=str(base)+':'+os.environ['PATH'], STUB_ROOT=str(base),
@@ -468,14 +491,25 @@ class DualPublicationTests(unittest.TestCase):
                 self.assertIn(diagnostic, result.stderr)
 
     def test_public_readback_rejects_replacement_id_or_wrong_title(self):
-        for mode, writes in (('public-replacement', 1), ('public-title', 2)):
+        for mode, writes, diagnostic in (('public-replacement', 1, 'Unexpected release identity/state'),
+                                         ('public-title', 2, 'Unexpected release identity/state'),
+                                         ('peer-lost-public-asset', 2, 'Release asset count mismatch')):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 result, calls = replay(base, staged_fixture(base), mode)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn('Unexpected release identity/state', result.stderr)
+                self.assertIn(diagnostic, result.stderr)
                 self.assertEqual(len(list(filter(publishes, calls))), writes)
                 self.assertFalse(any(map(is_delete, calls)))
+
+    def test_prior_deleted_id_reappearing_stops_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            result, calls = replay(base, staged_fixture(base), 'deleted-id-reappears')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(['api', RELEASE_ENDPOINT + '4'], calls)
+            self.assertIn('Deleted Release ID still listed: 2', result.stderr)
+            self.assertEqual(list(filter(is_delete, calls)), paired_deletes((2, OLD_MX4200)))
 
     def test_refresh_reselects_exact_tuple_before_delete(self):
         for mode in ('pre-delete-peer-replaced', 'pre-delete-candidate-republished'):
@@ -517,19 +551,25 @@ class DualPublicationTests(unittest.TestCase):
             self.assertEqual([a for a in calls if is_delete(a)], paired_deletes((2, OLD_MX4200), (4, OLD_MX4300)))
 
     def test_streamed_readback_remains_required_without_remote_digest(self):
-        for mode in ('no-digest', 'download-corrupt', 'download-failed'):
+        for mode in ('no-digest', 'download-corrupt', 'download-failed', 'download-stalled'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp); pages = staged_fixture(base)
                 result, calls = replay(base, pages, mode)
                 downloads = [a for a in calls if a[0] == 'api' and '/releases/assets/' in a[1]]
                 if mode == 'no-digest':
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(len(downloads), 18)
+                    # Nine assets as drafts and again as public Releases;
+                    # the four MX4200 assets are reverified before retention.
+                    self.assertEqual(len(downloads), 22)
                     self.assertEqual([a for a in calls if is_delete(a)],
                                      paired_deletes((2, OLD_MX4200), (4, OLD_MX4300)))
                 else:
                     self.assertNotEqual(result.returncode, 0, result.stderr)
-                    self.assertIn('Release asset download mismatch', result.stderr)
+                    if mode == 'download-stalled':
+                        self.assertTrue((base/'started-asset-stream').is_file())
+                        self.assertIn('Release asset download timed out', result.stderr)
+                    else:
+                        self.assertIn('Release asset download mismatch', result.stderr)
                     self.assertTrue(downloads)
                     self.assertFalse(any(map(is_delete, calls)))
 
@@ -625,6 +665,31 @@ class DualPublicationTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, result.stderr)
                 self.assertIn('Native image differs from profiles metadata', result.stderr)
                 self.assertFalse(any(a[0] == 'release' for a in calls))
+
+    def test_collector_inputs_must_match_stage_acceptance(self):
+        for fault in ('config', 'profiles', 'source'):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                pages = staged_fixture(base)
+                directory = base/'build-record'
+                path = directory/'build.json'
+                record = json.loads(path.read_text())
+                if fault == 'config':
+                    changed = b'CONFIG_PACKAGE_curl=m\n'
+                    (directory/'final.config').write_bytes(changed)
+                    record['config']['digest'] = 'sha256:' + hashlib.sha256(changed).hexdigest()
+                elif fault == 'profiles':
+                    profiles = directory/'targets/qualcommax/ipq807x/profiles.json'
+                    metadata = json.loads(profiles.read_text())
+                    metadata['version_code'] = 'r123-bbbbbbbbbb'
+                    profiles.write_text(json.dumps(metadata))
+                else:
+                    record['source']['sha'] = 'b'*40
+                path.write_text(json.dumps(record))
+                result, calls = replay(base, pages)
+                self.assertNotEqual(result.returncode, 0, result.stderr)
+                self.assertIn('differs from staged', result.stderr)
+                self.assertEqual(calls, [MAIN])
 
     def test_official_attachment_failure_blocks_both_publications(self):
         for mode in ('missing', 'empty', 'same-size-corrupt', 'symlink', 'wrong-group'):

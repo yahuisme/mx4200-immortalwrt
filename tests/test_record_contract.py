@@ -195,7 +195,8 @@ class RecordContract(unittest.TestCase):
                         return self
                     def __exit__(self, *args): self.stdout.close()
                     def wait(self): return 17 if fault == 'download-failure' else 0
-                def response(args):
+                def response(args, *, timeout):
+                    self.assertEqual(timeout, helper.API_TIMEOUT)
                     endpoint = args[-1]
                     if endpoint == 'repos/fixture/repo/releases/tags/tag%2Fa':
                         return json.dumps(release).encode()
@@ -233,7 +234,7 @@ class RecordContract(unittest.TestCase):
                     }
                     with patch.dict(os.environ, GITHUB_REPOSITORY='fixture/repo', GITHUB_SHA='a' * 40), \
                          patch.object(helper.subprocess, 'check_output', side_effect=
-                                      lambda args: json.dumps(responses[args[-1]]).encode()) as api, \
+                                      lambda args, *, timeout: json.dumps(responses[args[-1]]).encode()) as api, \
                          contextlib.redirect_stdout(io.StringIO()):
                         if actual == 'a' * 40:
                             helper.verify('tag/a', inventory, group)
@@ -265,7 +266,8 @@ class RecordContract(unittest.TestCase):
                     if fault == 'tree': targets[second]['object']['type'] = 'tree'
                     if fault == 'malformed-sha': targets[first]['object']['sha'] = '../not-a-sha'
                     if fault == 'numeric-sha': targets[first] = dict(object=dict(type='tag', sha=int('1' * 40)))
-                    def response(args):
+                    def response(args, *, timeout):
+                        self.assertEqual(timeout, helper.API_TIMEOUT)
                         endpoint = args[-1]
                         if endpoint == 'repos/fixture/repo/releases/tags/tag%2Fa':
                             return json.dumps(release).encode()

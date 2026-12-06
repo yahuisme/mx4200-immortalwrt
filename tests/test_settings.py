@@ -183,10 +183,9 @@ class SettingsScriptTests(unittest.TestCase):
         self.assertNotIn('qcom,ath11k-fw-memory-mode', script)
         self.assertNotIn('&q6_region', script)
 
-    @unittest.skipUnless(os.environ.get('MX_VERSION_SOURCE') or os.environ.get('MX4200_PREPARED_SOURCE'),
-                         'set MX_VERSION_SOURCE for real version rendering')
+    @unittest.skipUnless(os.environ.get('MX_VERSION_SOURCE'), 'set MX_VERSION_SOURCE to a prepared stable source')
     def test_prepared_version_rendering_uses_true_revision_and_date(self):
-        source = Path(os.environ.get('MX_VERSION_SOURCE') or os.environ['MX4200_PREPARED_SOURCE'])
+        source = Path(os.environ['MX_VERSION_SOURCE'])
         revision = subprocess.check_output(['./scripts/getver.sh'], cwd=source, text=True).strip()
         epoch = subprocess.check_output(['./scripts/get_source_date_epoch.sh'],
                                         cwd=source, text=True).strip()

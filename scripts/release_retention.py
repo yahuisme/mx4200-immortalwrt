@@ -43,7 +43,7 @@ def valid_release(row):
             and type(row.get('draft')) is bool and type(row.get('prerelease')) is bool)
 
 
-def select(pages, mx4200, mx4300, mx4200_id, mx4300_id, deleted_id=None):
+def select(pages, mx4200, mx4300, mx4200_id, mx4300_id, *deleted_ids):
     if not isinstance(pages, list) or not pages or any(not isinstance(page, list) for page in pages):
         raise ValueError('Invalid Release inventory pages')
     # Match the 100 entries per page in release_inventory.py. A short or empty page
@@ -60,8 +60,9 @@ def select(pages, mx4200, mx4300, mx4200_id, mx4300_id, deleted_id=None):
                 raise ValueError('Duplicate Release ID or tag across pages')
             ids.add(row['id'])
             inventory[tag] = row
-    if deleted_id in ids:
-        raise ValueError(f'Deleted Release ID still listed: {deleted_id}')
+    for deleted_id in deleted_ids:
+        if deleted_id in ids:
+            raise ValueError(f'Deleted Release ID still listed: {deleted_id}')
 
     current = {}
     for series, tag, verified_id in (('MX4200', mx4200, mx4200_id), ('MX4300', mx4300, mx4300_id)):

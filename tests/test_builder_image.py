@@ -35,7 +35,7 @@ class BuilderImageTests(unittest.TestCase):
                   case "$1" in
                     build) [ "${@: -1}" = docker ];;
                     image) if [ "$FAIL" = bad_id ]; then echo bad; else echo "$EXPECTED_ID"; fi;;
-                    run) [ "${*: -3}" = "$EXPECTED_ID sleep infinity" ];;
+                    run) [ "$2:$3" = '-d:--init' ] && [ "${*: -3}" = "$EXPECTED_ID sleep infinity" ];;
                     exec) if [ "$FAIL" = bad_fingerprint ]; then echo bad; else echo "$FP"; fi;;
                     *) return 99;;
                   esac
@@ -48,7 +48,7 @@ class BuilderImageTests(unittest.TestCase):
                 if not phase:
                     self.assertIn('build --platform linux/arm64 -t mx4200-builder:local docker', calls)
                     self.assertIn(IMAGE_ID + ' sleep infinity', calls)
-                    self.assertIn('run -d --name DK', calls)
+                    self.assertIn('run -d --init --name DK', calls)
                     self.assertNotIn('run -dt', calls)
                     self.assertEqual((base / 'env').read_text(),
                                      f'IMAGE_ID={IMAGE_ID}\nBUILDER_FINGERPRINT={FINGERPRINT}\n')

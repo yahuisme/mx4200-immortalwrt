@@ -18,10 +18,10 @@ class Ath11kCaldataTests(unittest.TestCase):
 
     def apply(self, base):
         custom = (ROOT / 'user/default/custom.sh').read_text()
-        block = custom.split('# Keep regulatory reads and writes', 1)[1].split(
-            '# Keep mirror selection', 1)[0]
-        return subprocess.run(['bash', '-eu', '-c', '# Keep regulatory reads and writes' + block],
-                              env=dict(os.environ, DK_OPENWRT=str(base)),
+        start = custom.index('python3 - "$DK_OPENWRT" <<\'PY\'')
+        end = custom.index('\nPY\n', start)
+        return subprocess.run(['bash', '-eu', '-c', custom[start:end + len('\nPY\n')]],
+                              cwd=base, env=dict(os.environ, DK_OPENWRT=str(base)),
                               capture_output=True, text=True)
 
     def test_default_target_preserves_nonmatching_fields(self):
@@ -91,7 +91,9 @@ ath11k_remove_regdomain "$@"
                 base = Path(tmp)
                 path = self.prepare(base)
                 path.write_text(text)
-                self.assertNotEqual(self.apply(base).returncode, 0)
+                result = self.apply(base)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Unsupported ath11k caldata helper boundary', result.stderr)
                 self.assertEqual(path.read_text(), text)
 
     def test_drift_rejected_without_writes(self):
@@ -100,7 +102,9 @@ ath11k_remove_regdomain "$@"
             path = self.prepare(base)
             text = path.read_text().replace('local target=$1', 'local target=$2')
             path.write_text(text)
-            self.assertNotEqual(self.apply(base).returncode, 0)
+            result = self.apply(base)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Unsupported ath11k caldata helper boundary', result.stderr)
             self.assertEqual(path.read_text(), text)
 
 

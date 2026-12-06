@@ -177,7 +177,7 @@ export -f make docker_exec docker sudo python3 git official_download
                       'steps.inputs.outputs.key': 'tc-v1-mx4200-arm64-new',
                       'steps.gh.outputs.cache-primary-key': 'cc-v1-mx4200-arm64.new',
                       'steps.dl.outputs.cache-primary-key': 'dl-v1-mx4200-arm64.new',
-                      'steps.dl_restore.outputs.matched-key': 'dl-v1-mx4200-arm64.old' if fault == 'fingerprint' else '',
+                      'steps.environment.outputs.matched-key': 'dl-v1-mx4200-arm64.old' if fault == 'fingerprint' else '',
                       'steps.stage.outcome': 'skipped'}
             successful, cancelled = fault != 'environment', False
             outcomes, executed, logs = {}, [], []

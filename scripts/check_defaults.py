@@ -31,13 +31,14 @@ def check(config, packageinfo, requested=""):
                       if key.startswith('MODULE_DEFAULT_') and value == 'y')
     if not defaults:
         raise ValueError('no enabled MODULE_DEFAULT packages; expected per-device defconfig')
-    available = {key.removeprefix('PACKAGE_') for key, value in values.items()
-                 if key.startswith('PACKAGE_') and value in ('y', 'm')}
+    selected = {key.removeprefix('PACKAGE_') for key, value in values.items()
+                if key.startswith('PACKAGE_') and value in ('y', 'm')}
+    available = selected.copy()
     # Virtual defaults (e.g. nftables) are satisfied by selected providers.
     for block in re.split(r'^Package: ', packageinfo, flags=re.M)[1:]:
         package = block.splitlines()[0]
         provides = re.search(r'^Provides: (.*)$', block, re.M)
-        if package in available and provides:
+        if package in selected and provides:
             available.update(provides.group(1).split())
     missing = [package for package in defaults if package not in available]
     if missing:

@@ -46,9 +46,13 @@ jobs:
       run: python3 scripts/cache_recovery.py restore dl dlcache dlarchive unused --restored '${{ steps.dl.outputs.cache-matched-key }}' --outcome '${{ steps.dl.outcome }}' >> "$GITHUB_OUTPUT"
     - name: Prepare build environment
       id: environment
+      env:
+        RESTORED_DL_KEY: ${{ steps.dl_restore.outputs.matched-key }}
       run: |
         mkdir -p build-record openwrt_bin ghcache dlcache tcarchive ccarchive dlarchive tbarchive
-        sudo python3 scripts/dlcache.py prepare dlcache "$RUNNER_TEMP/dlcache-before.json"
+        # The runner owns GITHUB_OUTPUT, not the elevated cache helper.
+        # shellcheck disable=SC2024
+        sudo python3 scripts/dlcache.py prepare dlcache "$RUNNER_TEMP/dlcache-before.json" --restored "${RESTORED_DL_KEY:-}" >> "$GITHUB_OUTPUT"
         [ -f "user/default/config.diff" ] || { echo "::error::config.diff not found"; exit 1; }
 
         IMAGE=mx4200-builder:local
@@ -56,7 +60,7 @@ jobs:
         IMAGE_ID=$(docker image inspect --format "{{.Id}}" "$IMAGE")
         [[ "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]
         echo "IMAGE_ID=$IMAGE_ID" >> "$GITHUB_ENV"
-        docker run -d --name DK -v "$PWD/build-record:/build-record" -v "$PWD/user:$DK_USER" -v "$PWD/openwrt_bin:$DK_BIN" -v "$PWD/ghcache:/ghcache" -v "$PWD/scripts:/cache-scripts:ro" -v "$PWD/docker:/builder-context:ro" -v "$PWD/tcarchive:/tcarchive" -v "$PWD/tbarchive:/tbarchive" -v "$PWD/ccarchive:/ccarchive" -v "$PWD/dlarchive:/dlarchive" -v "$PWD/dlcache:/dlcache" "$IMAGE_ID" sleep infinity
+        docker run -d --init --name DK -v "$PWD/build-record:/build-record" -v "$PWD/user:$DK_USER" -v "$PWD/openwrt_bin:$DK_BIN" -v "$PWD/ghcache:/ghcache" -v "$PWD/scripts:/cache-scripts:ro" -v "$PWD/docker:/builder-context:ro" -v "$PWD/tcarchive:/tcarchive" -v "$PWD/tbarchive:/tbarchive" -v "$PWD/ccarchive:/ccarchive" -v "$PWD/dlarchive:/dlarchive" -v "$PWD/dlcache:/dlcache" "$IMAGE_ID" sleep infinity
         BUILDER_FINGERPRINT=$(docker exec -u 0 DK python3 /cache-scripts/builder_fingerprint.py /builder-context)
         [[ "$BUILDER_FINGERPRINT" =~ ^[0-9a-f]{64}$ ]]
         echo "BUILDER_FINGERPRINT=$BUILDER_FINGERPRINT" >> "$GITHUB_ENV"
@@ -179,7 +183,7 @@ jobs:
     - name: Download sources
       id: download
       env:
-        RESTORED_DL_KEY: ${{ steps.dl_restore.outputs.matched-key }}
+        RESTORED_DL_KEY: ${{ steps.environment.outputs.matched-key }}
       run: |
         # Restore host tools before download; keep cold download work for compilation.
         download_sources() {
@@ -265,9 +269,11 @@ jobs:
         docker_exec DK cat "$DK_OPENWRT/.config" > final.config
         docker_exec DK cat "$DK_OPENWRT/tmp/.packageinfo" > final.packageinfo
         python3 scripts/check_defaults.py final.config final.packageinfo user/default/config.diff
+        PROFILES=openwrt_bin/targets/qualcommax/ipq807x/profiles.json
+        # Bind the later collector to the same post-build inputs checked here.
+        native_hashes=$(sha256sum final.config "$PROFILES")
         RELEASE_TIME="$(TZ=Asia/Hong_Kong date '+%y.%m.%d-%H.%M.%S|%Y-%m-%d %H:%M:%S %Z')"
         IFS='|' read -r WRT_DATE BUILD_TIME <<< "$RELEASE_TIME"
-        PROFILES=openwrt_bin/targets/qualcommax/ipq807x/profiles.json
         VERSION_CODE=$(jq -er .version_code "$PROFILES")
         [[ "$VERSION_CODE" =~ ^r([1-9][0-9]*)-([0-9a-f]+)$ ]]
         WRT_REV=${BASH_REMATCH[1]}
@@ -314,6 +320,7 @@ jobs:
         [刷机教程与默认设置](https://github.com/yahuisme/mx4200-immortalwrt#固件下载)
         EOF
         done
+        printf '%s\n%s\n' "$CHECKOUT_SHA" "$native_hashes" > "$RUNNER_TEMP/staged-native.txt"
 
     # Go can add dl/go-mod-cache entries during compilation, after make download.
     - name: Check download cache changes
@@ -463,7 +470,7 @@ jobs:
         proof=$(mktemp -d)
         trap 'rm -rf -- "$proof"' EXIT
         inventory="$proof/inventory.json"
-        python3 - "$inventory" "$official_record" <<'PY'
+        python3 - "$inventory" "$official_record" "$RUNNER_TEMP/staged-native.txt" <<'PY'
         import hashlib
         import json
         from pathlib import Path
@@ -479,14 +486,25 @@ jobs:
         verify(Path('firmware') / official['group'] / official['name'], official)
         # Bind staged native bytes to the collector before either publication.
         native = set(profile['images']) - set(profile['external_images'])
-        entries = json.loads(Path('build-record/build.json').read_text())['images']
+        record_dir = Path('build-record')
+        record = json.loads((record_dir / 'build.json').read_text())
+        staged_sha, staged_config, staged_profiles = Path(sys.argv[3]).read_text().splitlines()
+        if record['source']['sha'] != staged_sha:
+            raise ValueError('Recorded source differs from staged checkout')
+        config_hash = hashlib.sha256((record_dir / 'final.config').read_bytes()).hexdigest()
+        if (config_hash != staged_config.split()[0]
+                or record['config'] != dict(path='final.config', digest='sha256:' + config_hash)):
+            raise ValueError('Recorded config differs from staged config')
+        entries = record['images']
         if (not isinstance(entries, list) or len(entries) != len(native)
                 or any(not isinstance(row, dict) for row in entries)
                 or {row.get('name') for row in entries} != native):
             raise ValueError('Invalid native build-record image inventory')
         recorded = {row['name']: row for row in entries}
-        metadata_dir = Path('build-record/targets') / profile['target']
-        metadata = json.loads((metadata_dir / 'profiles.json').read_text())
+        profiles = (record_dir / 'targets' / profile['target'] / 'profiles.json').read_bytes()
+        if hashlib.sha256(profiles).hexdigest() != staged_profiles.split()[0]:
+            raise ValueError('Recorded profiles metadata differs from staged profiles')
+        metadata = json.loads(profiles)
         if metadata['version_number'] != 'SNAPSHOT':
             raise ValueError('Expected Snapshot profiles metadata')
         native_rows = [row for device in metadata['profiles'].values()
@@ -578,7 +596,6 @@ jobs:
         # Release edits cannot be atomic with these checks or with each other.
         # Recheck both refs before each public edit; keep MX4200 as Latest.
         for GROUP in mx4200 mx4300-homewrk; do
-          VERSION=${tags[$GROUP]}
           id=${draft_ids[$GROUP]}
           LATEST=false
           [ "$GROUP" != mx4200 ] || LATEST=true
@@ -586,21 +603,24 @@ jobs:
           current_main
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" \
             -F draft=false -f make_latest="$LATEST" --silent
-          release_ids[$GROUP]=$(python3 scripts/verify_release.py --group "$GROUP" --expected-id "$id" "$VERSION" "$inventory")
+          release_ids[$GROUP]=$(python3 scripts/verify_release.py --group "$GROUP" --expected-id "$id" "${tags[$GROUP]}" "$inventory")
         done
         # The REST list can omit newly published releases even after exact
         # readback succeeds. Require both anchors in a complete GraphQL inventory.
-        select_old_releases() {
-          python3 scripts/release_retention.py "${tags[mx4200]}" "${tags[mx4300-homewrk]}" \
-            "${release_ids[mx4200]}" "${release_ids[mx4300-homewrk]}" "$@"
-        }
+        deleted_ids=()
         refresh_releases() {
           releases=$(python3 scripts/release_inventory.py) &&
-            eligible=$(select_old_releases "$@" <<< "$releases")
+            eligible=$(python3 scripts/release_retention.py "${tags[mx4200]}" "${tags[mx4300-homewrk]}" \
+              "${release_ids[mx4200]}" "${release_ids[mx4300-homewrk]}" "${deleted_ids[@]}" <<< "$releases")
         }
         current_main
         if refresh_releases; then
           old_releases=$eligible
+          # MX4300 was verified last. Refresh the first group's exact proof
+          # after the peer edit as well, but only when something can be pruned.
+          if [ -n "$old_releases" ]; then
+            python3 scripts/verify_release.py --group mx4200 --expected-id "${release_ids[mx4200]}" "${tags[mx4200]}" "$inventory" > /dev/null
+          fi
           while IFS=$'\t' read -r id tag published; do
             [ -n "$id" ] || continue
             endpoint="repos/$GITHUB_REPOSITORY/releases/$id"
@@ -629,9 +649,10 @@ jobs:
               echo "::warning::Failed to delete release $tag (ID $id)"
               continue
             fi
-            # A still-listed ID under any tag contradicts DELETE; a different
-            # ID reusing this tag only protects this ref. Neither check is atomic.
-            if ! refresh_releases "$id" ||
+            # A previously deleted ID under any tag contradicts DELETE; a
+            # different ID reusing this tag only protects this ref.
+            deleted_ids+=("$id")
+            if ! refresh_releases ||
               ! tag_unused=$(jq -r --arg tag "$tag" 'all(.[][]; .tag_name != $tag)' <<< "$releases"); then
               echo "::warning::Release inventory unavailable or inconsistent; retaining tag $tag and stopping cleanup for both groups"
               break
@@ -644,7 +665,7 @@ jobs:
             # A count-preserving change between pages can hide a reused tag.
             # Require two matching reads; the Release and Git APIs are not atomic.
             post_delete_releases=$releases
-            if ! refresh_releases "$id" || [[ "$releases" != "$post_delete_releases" ]]; then
+            if ! refresh_releases || [[ "$releases" != "$post_delete_releases" ]]; then
               echo "::warning::Keeping tag $tag: Release inventory changed before tag deletion or could not be confirmed; stopping cleanup for both groups"
               break
             fi
