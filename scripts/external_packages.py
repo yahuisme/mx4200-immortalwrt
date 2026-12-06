@@ -432,8 +432,16 @@ def verify_snapshot_payload(root, installed):
         raise ValueError('Missing BBR package: kmod-tcp-bbr')
     bbr = 'etc/sysctl.d/12-tcp-bbr.conf'
     require_payload(root, bbr, 0o444, 'BBR default')
-    if 'net.ipv4.tcp_congestion_control=bbr' not in (root / bbr).read_text().splitlines():
+    # Keep the native package payload rather than reimplement BusyBox's parser.
+    if (root / bbr).read_bytes() != (
+            b'# Do not edit, changes to this file will be lost on upgrades\n'
+            b'# /etc/sysctl.conf can be used to customize sysctl settings\n\n'
+            b'net.ipv4.tcp_congestion_control=bbr\n'):
         raise ValueError('Missing native BBR default: ' + bbr)
+    autoload = 'etc/modules.d/tcp-bbr'
+    require_payload(root, autoload, 0o444, 'BBR autoload')
+    if (root / autoload).read_bytes() != b'tcp_bbr\n':
+        raise ValueError('Missing native BBR autoload: ' + autoload)
     acl_name = 'usr/share/rpcd/acl.d/luci-app-homeproxy.json'
     for name, mode in (
         ('usr/libexec/ip-full', 0o555),

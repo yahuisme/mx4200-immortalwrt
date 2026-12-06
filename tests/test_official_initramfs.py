@@ -172,8 +172,13 @@ class DownloadTests(unittest.TestCase):
             dest = Path(directory) / 'images'
             record_path = Path(directory) / 'build-record/official-initramfs.json'
             with patch.object(official, 'resolve', return_value=record), \
-                    patch('urllib.request.urlopen', return_value=io.BytesIO(DATA)):
+                    patch('urllib.request.urlopen', return_value=io.BytesIO(DATA)), \
+                    patch.object(Path, 'open', autospec=True, side_effect=Path.open) as opened:
                 self.assertEqual(official.download(dest, record_path), record)
+            # The stream is authenticated during the write. Stage, collection
+            # and publication still independently hash the persisted bytes.
+            self.assertEqual([call.args[1] for call in opened.call_args_list
+                              if call.args[0].name.startswith('.official-')], ['wb'])
             self.assertEqual((dest / official.NAME).read_bytes(), DATA)
             self.assertEqual(official.load_record(record_path), record)
             with patch.object(official, 'resolve', side_effect=AssertionError('must not re-resolve')), \
@@ -182,6 +187,29 @@ class DownloadTests(unittest.TestCase):
             (dest / official.NAME).write_bytes(b'changed')
             with self.assertRaisesRegex(ValueError, 'size|SHA'):
                 official.verify(dest / official.NAME, record)
+
+    def test_short_write_does_not_replace_previous_image_or_record(self):
+        open_file = Path.open
+
+        def short_write(path, mode='r', *args, **kwargs):
+            stream = open_file(path, mode, *args, **kwargs)
+            if path.name.startswith('.official-') and mode == 'wb':
+                write = stream.write
+                stream.write = lambda chunk: write(chunk[:-1])
+            return stream
+
+        with tempfile.TemporaryDirectory() as directory:
+            dest = Path(directory)
+            image, record_path = dest / official.NAME, dest / 'record.json'
+            image.write_bytes(b'previous image')
+            record_path.write_bytes(b'previous record')
+            with patch.object(official, 'resolve', return_value=record_for()), \
+                    patch('urllib.request.urlopen', return_value=io.BytesIO(DATA)), \
+                    patch.object(Path, 'open', autospec=True, side_effect=short_write):
+                with self.assertRaisesRegex(ValueError, 'Official image size mismatch'):
+                    official.download(dest, record_path)
+            self.assertEqual({p: p.read_bytes() for p in dest.iterdir()},
+                             {image: b'previous image', record_path: b'previous record'})
 
     def test_bad_download_preserves_existing_bytes_and_record_without_retry(self):
         for label, data in [('hash', b'X' * len(DATA)),

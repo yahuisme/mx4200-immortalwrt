@@ -37,6 +37,10 @@ REVIEWED_SNAPSHOT_CUSTOMS = frozenset((SAME_SNAPSHOT_MENUS[1],
                                       '1d43ae8db0e7c96321bb5d5f6461f816f73c6884',
                                       'ca873695338185df91d3b1a85dc520410ce1031f',
                                       'bb10845087ebd27928494a11fb161a8e786e9c51'))
+# Same locked HomeProxy menu blob with the LuCI feed at SAME_SNAPSHOT_MENUS[0].
+REVIEWED_SNAPSHOT_PACKAGE_VERSIONS = {
+    '59c63d5e7214251cfadf60be302add820e0be9ae': '20261203-r2',
+}
 BASELINES = {
     STABLE_LUCI: ('services-menu-contract.json',
                   '1265f37428e8d8c100d57322f5b8199d67f7e2f1855f6275183d11e19f462e40'),
@@ -111,8 +115,14 @@ def installed_source(root, record=None):
             assert revision == SAME_SNAPSHOT_MENUS[0] and re.fullmatch(
                 r'[0-9]+\.[0-9]+\.[0-9]+~' + revision[:7], version), 'Unreviewed HomeProxy menu source'
     else:
-        assert (len(custom) == 1 and custom[0].get('url') == 'https://github.com/yahuisme/packages.git'
-                and custom[0].get('sha') in reviewed), 'Unreviewed HomeProxy menu source'
+        assert len(custom) == 1 and custom[0].get('url') == 'https://github.com/yahuisme/packages.git', (
+            'Unreviewed HomeProxy menu source')
+        sha = custom[0].get('sha')
+        version = REVIEWED_SNAPSHOT_PACKAGE_VERSIONS.get(sha) if revision == SAME_SNAPSHOT_MENUS[0] else None
+        assert sha in reviewed or version, 'Unreviewed HomeProxy menu source'
+        if version:
+            assert installed_packages(root).get('luci-app-homeproxy') == version, (
+                'installed HomeProxy version does not match recorded custom source')
     # Package identity is only a cross-check, never a source of expected menu bytes.
     packages = (root / 'lib/apk/db/installed').read_text().split('\n\n')
     versions = [line[2:] for block in packages if 'P:luci-base' in block.splitlines()
@@ -332,6 +342,15 @@ class MenuOrderTests(unittest.TestCase):
             unchanged = dict(record, custom_sources=[dict(record['custom_sources'][0],
                              sha='bb10845087ebd27928494a11fb161a8e786e9c51')])
             self.assertEqual(installed_source(root, unchanged), source_menus(SNAPSHOT_LUCI))
+            # Run 47603126030: exact same source menu, new package revision.
+            current = dict(record, custom_sources=[dict(record['custom_sources'][0],
+                           sha='59c63d5e7214251cfadf60be302add820e0be9ae')])
+            luci_db = db.read_text()
+            db.write_text(luci_db + 'P:luci-app-homeproxy\nV:20261203-r2\n\n')
+            self.assertEqual(installed_source(root, current), source_menus(SNAPSHOT_LUCI))
+            db.write_text(luci_db + 'P:luci-app-homeproxy\nV:20261203-r1\n\n')
+            with self.assertRaisesRegex(AssertionError, 'installed HomeProxy version'):
+                installed_source(root, current)
             for sources in ([], record['custom_sources'] * 2,
                             [record['custom_sources'][0], dict(record['custom_sources'][0],
                                                               url='https://example.org/packages.git')],

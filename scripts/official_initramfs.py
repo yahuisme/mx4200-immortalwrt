@@ -167,6 +167,7 @@ def download(destination, record_path):
     try:
         def fetch():
             assert image_temp is not None
+            digest = hashlib.sha256()
             with image_temp.open('wb') as output:
                 with urllib.request.urlopen(record['url'], timeout=30) as response:
                     length = response.headers.get('Content-Length') if hasattr(response, 'headers') else None
@@ -177,14 +178,17 @@ def download(destination, record_path):
                         count += len(chunk)
                         if count > record['size']:
                             raise ValueError('Official image exceeds expected size')
-                        output.write(chunk)
+                        if output.write(chunk) != len(chunk):
+                            raise ValueError('Official image size mismatch: short write')
+                        digest.update(chunk)
                     # A bounded HTTPResponse.read() can return early EOF
                     # without raising IncompleteRead on a dropped connection.
                     if count < record['size']:
                         raise http.client.IncompleteRead(b'', record['size'] - count)
+                    if digest.hexdigest() != record['sha256']:
+                        raise ValueError('Official image SHA-256 mismatch')
                 output.flush()
                 os.fsync(output.fileno())
-            verify(image_temp, record)
         with tempfile.NamedTemporaryFile(dir=destination, prefix='.official-', delete=False) as output:
             image_temp = Path(output.name)
         _retry(fetch)
