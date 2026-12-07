@@ -120,9 +120,9 @@ python3() {
                 (root / name).write_bytes((ROOT / 'tests/fixtures/stable-apk-source' / name).read_bytes())
             (root / 'tmp/info').mkdir(parents=True)
             (root / 'tmp/.packageinfo').write_text('old metadata')
-            dts = root / 'target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq8174-homewrk.dts'
+            dts = root / 'target/linux/qualcommax/dts/ipq8174-homewrk.dts'
             dts.parent.mkdir(parents=True)
-            original_dts = (ROOT / 'tests/fixtures/homewrk/stable-homewrk.dts').read_text()
+            original_dts = (ROOT / 'tests/fixtures/homewrk/ipq8174-homewrk.dts').read_text()
             dts.write_text(original_dts)
             native_image = ('define Device/linksys_homewrk\n'
                             '\tDEVICE_PACKAGES += kmod-leds-pca963x ipq-wifi-linksys_homewrk\n'

@@ -71,41 +71,6 @@ def prepare(root):
     path = matches[0]
     original = source = path.read_text()
     active = mask_comments(source)
-    # Stable uses NSS data-plane nodes and does not yet declare HomeWRK MAC cells.
-    # Preserve the same factory MAC mapping as the newer official device tree.
-    if path == paths[0] and 'mac_address: mac_address {' not in active:
-        partition = '\t\tpartitions {\n\t\t\tcompatible = "qcom,smem-part";\n\t\t};'
-        cell = '''\t\tpartitions {
-\t\t\tcompatible = "qcom,smem-part";
-
-\t\t\tpartition-devinfo {
-\t\t\t\tlabel = "devinfo";
-\t\t\t\tread-only;
-
-\t\t\t\tnvmem-layout {
-\t\t\t\t\tcompatible = "ascii-eq-delim-env";
-
-\t\t\t\t\tmac_address: mac_address {
-\t\t\t\t\t\tcompatible = "mac-base";
-\t\t\t\t\t\t#nvmem-cell-cells = <1>;
-\t\t\t\t\t};
-\t\t\t\t};
-\t\t\t};
-\t\t};'''
-        if active.count(partition) != 1 or 'nvmem-cells' in active:
-            raise ValueError('HomeWRK stable MAC layout changed; review MAC protection')
-        start = active.index(partition)
-        source = source[:start] + cell + source[start + len(partition):]
-        for port, label, increment in ((2, 'wan', 0), (3, 'lan3', 1), (4, 'lan2', 1), (5, 'lan1', 1)):
-            active = mask_comments(source)
-            block = (f'&dp{port} {{\n\tstatus = "okay";\n'
-                     f'\tphy-handle = <&qca8075_{port - 1}>;\n\tlabel = "{label}";\n')
-            if active.count(block) != 1:
-                raise ValueError('HomeWRK stable Ethernet layout changed; review MAC protection')
-            end = active.index(block) + len(block)
-            source = (source[:end] + f'\tnvmem-cells = <&mac_address {increment}>;\n'
-                      '\tnvmem-cell-names = "mac-address";\n' + source[end:])
-    active = mask_comments(source)
     controller = node_references(active, 'qpic_nand')
     if len(controller) != 1 or controller[0][1] or not active.startswith(ANCHOR, controller[0].start()):
         raise ValueError('HomeWRK NAND controller changed; review MAC protection')
