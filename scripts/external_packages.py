@@ -194,7 +194,13 @@ def snapshot_assembly_updates(root, texts):
     # Match every formal board pointing at this native package-list ID. Both
     # images per board consume the same verified target-dir root.
     rule = '\ntarget-dir-%: FORCE\nifneq ($(CONFIG_USE_APK),)\n'
-    rootfs_end = '\nendif\n' + DEVICE_ROOTFS_PREPARE
+    # Newer snapshots record the device package manifest before the overlay.
+    # Preserve that exact command when present; keep verification after the overlay.
+    manifest = '\t$(call package_manifest,$(mkfs_cur_target_dir),1) > $(mkfs_cur_target_dir).manifest\n'
+    manifests = texts[image].count(manifest)
+    if manifests > 1 or (not manifests and 'ROOTFS_MANIFEST' in texts[image]):
+        raise ValueError(f'Unsupported upstream assembly boundary: {root / image}')
+    rootfs_prefix = '\nendif\n' + (manifest if manifests else '')
     next_rule = '\n$(KDIR)/root.%: kernel_prepare\n'
     for boundary in (rule, '\t\t-$(apk_target) del $(mkfs_packages_remove))\n',
                      '\t\t$(apk_target) add $(mkfs_packages_add))\nelse\n',
@@ -203,8 +209,8 @@ def snapshot_assembly_updates(root, texts):
         if texts[image].count(boundary) != 1:
             raise ValueError(f'Unsupported upstream assembly boundary: {root / image}')
     boards = '$(foreach board,' + ' '.join(FORMAL_BOARDS) + ',$(if $(filter $*,$(ROOTFS_ID/$(board))),$(board)))'
-    replace(image, rootfs_end + next_rule,
-            '\nendif\n\t$(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR)/files,,mx-external)\n'
+    replace(image, rootfs_prefix + DEVICE_ROOTFS_PREPARE + next_rule,
+            rootfs_prefix + '\t$(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR)/files,,mx-external)\n'
             '\tpython3 /cache-scripts/external_packages.py verify-device "$(mkfs_cur_target_dir)" "$(TOPDIR)" '
             + boards + '\n' + next_rule)
     return texts

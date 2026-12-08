@@ -422,7 +422,32 @@ class ExternalPackageTests(unittest.TestCase):
         """Execute native install/key/copy rules with harmless APK boundaries."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            initialize(root, fixture(self, 'MX_APK_SOURCE_FIXTURE'))
+            shutil.copytree(fixture(self, 'MX_APK_SOURCE_FIXTURE'), root, dirs_exist_ok=True)
+            image_path = root / 'include/image.mk'
+            image = image_path.read_text()
+            manifest = '\t$(call package_manifest,$(mkfs_cur_target_dir),1) > $(mkfs_cur_target_dir).manifest\n'
+            prepare = '\t$(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR)/files)\n'
+            if manifest not in image:
+                # Replay the new native command even with the older bundled fixture.
+                self.assertEqual(image.count('\nendif\n' + prepare), 1)
+                image = image.replace('\nendif\n' + prepare, '\nendif\n' + manifest + prepare)
+                image_path.write_text(image)
+            helper().preflight(root)
+            without_producer = image.replace(manifest, '')
+            if 'ROOTFS_MANIFEST' not in without_producer:
+                # The older bundled fixture also lacks the new manifest consumer.
+                without_producer += '\npackage_in_rootfs = $(if $(ROOTFS_MANIFEST),$(1),$(2))\n'
+            for invalid in (image.replace(manifest, manifest * 2),
+                            image.replace(manifest, manifest.replace(',1)', ',2)')),
+                            without_producer):
+                image_path.write_text(invalid)
+                before = self.tree(root)
+                with self.assertRaisesRegex(ValueError, 'Unsupported upstream assembly boundary'):
+                    helper().prepare(root)
+                self.assertEqual(before, self.tree(root))
+            image_path.write_text(image)
+            (root / '.config').write_text('CONFIG_USE_APK=y\nCONFIG_TARGET_ARCH_PACKAGES="aarch64_cortex-a53"\n')
+            helper().prepare(root)
             (root / 'include/feeds.mk').touch()
             for name in ('packages.adb', 'bin/tar', 'bin/gzip', '.build'):
                 path = root / name
@@ -474,6 +499,8 @@ class ExternalPackageTests(unittest.TestCase):
                 'TARGET_DIR:=common\nCONFIG_USE_APK:=y\nCONFIG_SIGNED_PACKAGES:=y\n'
                 'CP:=cp -a\nXARGS:=xargs -r\nfile_copy = cp -a $(1) $(2)\n'
                 'include package/Makefile\n'
+                # Stand in for the package query, not the native Make call or its order.
+                'package_manifest = test "$(1):$(2)" = device:1 && echo manifest >> events && echo native-manifest\n'
                 'mkfs_cur_target_dir:=device\nmkfs_packages_add:=native-extra\n'
                 'ROOTFS_ID/linksys_mx4200v1:=test\nROOTFS_ID/linksys_mx4200v2:=test\n'
                 'ROOTFS_ID/linksys_mx4300:=peer\nROOTFS_ID/linksys_homewrk:=homewrk-test\n'
@@ -530,13 +557,14 @@ class ExternalPackageTests(unittest.TestCase):
                 self.assertEqual('eamonxg' in args, formal)
                 self.assertEqual('--no-network' in args, formal)
                 self.assertEqual((root / 'events').read_text().splitlines(),
-                                 ['apk', 'verify'] if formal else ['apk'])
+                                 ['apk', 'manifest', 'verify'] if formal else ['apk'])
                 target_root = root / ('device' if formal else 'ram')
                 self.assertEqual((target_root / helper().RUNTIME_FEEDS).is_file(), formal)
                 self.assertEqual((target_root / 'etc/apk/keys/eamonxg.pem').is_file(), formal)
 
             self.assertEqual(run('target-dir-homewrk-test').returncode, 0)
             self.assertEqual(run('target-dir-peer').returncode, 0)
+            self.assertEqual((root / 'device.manifest').read_text(), 'native-manifest\n')
             manifests = root / '.device-manifests'
             self.assertEqual({path.name for path in manifests.iterdir()},
                              {name + '.manifest' for name in ('linksys_homewrk', 'linksys_mx4200v1',
