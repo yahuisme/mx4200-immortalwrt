@@ -48,6 +48,32 @@ class Ath11kBackports(unittest.TestCase):
             hook.prepare(self.root)
         self.assertEqual(before, {p: p.read_bytes() for p in self.recipe.rglob('*') if p.is_file()})
 
+    def test_snapshot_release_20_installs_release_21_and_rejects_other_states(self):
+        native = self.original.replace('PKG_RELEASE:=15', 'PKG_RELEASE:=20')
+        self.makefile.write_text(native)
+        hook.prepare(self.root)
+        expected = native.replace('PKG_RELEASE:=20', 'PKG_RELEASE:=21')
+        for _ in range(2):
+            self.assertEqual(self.makefile.read_text(), expected)
+            for name in hook.PAYLOAD:
+                self.assertEqual((self.patches / name).read_bytes(), (hook.PATCH_DIR / name).read_bytes())
+            hook.prepare(self.root)
+
+        for release, selected in ((20, hook.PAYLOAD), (22, hook.PAYLOAD),
+                                  (21, hook.PAYLOAD[:3]), (21, ()), (22, ())):
+            with self.subTest(release=release, payload=selected):
+                self.makefile.write_text(native.replace(':=20', f':={release}'))
+                for name in hook.PAYLOAD:
+                    path = self.patches / name
+                    if name in selected:
+                        path.write_bytes((hook.PATCH_DIR / name).read_bytes())
+                    else:
+                        path.unlink(missing_ok=True)
+                before = {p: p.read_bytes() for p in self.recipe.rglob('*') if p.is_file()}
+                with self.assertRaisesRegex(ValueError, 'partial backport'):
+                    hook.prepare(self.root)
+                self.assertEqual(before, {p: p.read_bytes() for p in self.recipe.rglob('*') if p.is_file()})
+
     def test_qualified_recipe_assignments_rejected_before_writes_or_repeat_acceptance(self):
         for field, statement in (
                 ('source', 'override PKG_SOURCE_VERSION := 7.3'),
@@ -109,9 +135,12 @@ class Ath11kBackports(unittest.TestCase):
         shutil.rmtree(self.recipe)
         shutil.copytree(source, self.recipe)
         self.lock.stop()  # Exercise the production guard, not the synthetic lock.
+        native = self.makefile.read_text()
+        releases = {'PKG_RELEASE:=15': 'PKG_RELEASE:=18', 'PKG_RELEASE:=20': 'PKG_RELEASE:=21'}
+        release, = hook.assignments(native, 'PKG_RELEASE')
         for _ in range(2):
             hook.prepare(self.root)
-            self.assertIn('PKG_RELEASE:=18\n', self.makefile.read_text())
+            self.assertEqual(self.makefile.read_text(), native.replace(release + '\n', releases[release] + '\n'))
             self.assertEqual(len(list(self.patches.glob('*.patch'))), 51)
             for name in hook.PAYLOAD:
                 self.assertEqual((self.patches / name).read_bytes(), (hook.PATCH_DIR / name).read_bytes())

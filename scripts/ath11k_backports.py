@@ -10,6 +10,8 @@ PAYLOAD = ('990-rxdma-page-frag-24254.patch', '991-mesh-amsdu-26866.patch',
            '992-unique-sta-addr-25520.patch', '993-ce-rx-kmalloc-24713.patch')
 SOURCE_HASH = '6ec76a4cb0988b5382b2fc5053610a56ada90b8ef6a5a4f2807cd433badb9454'
 CHAIN_HASH = 'e4abdec9a759a297021a8d17a9f7b46e92081481d9d263482c757db4b3cf4fc3'
+# Exact upstream -> local release pairs reviewed with the native patch order.
+RELEASES = {'15': '18', '20': '21'}
 
 
 def assignments(text, key):
@@ -51,14 +53,15 @@ def prepare(root):
             upstream.append(path)
     if chain_hash(upstream) != CHAIN_HASH:
         raise ValueError('unreviewed ath11k patch chain; check upstream absorption and replay')
-    if release == ['PKG_RELEASE:=18'] and installed == set(PAYLOAD):
+    if installed == set(PAYLOAD) and any(release == [f'PKG_RELEASE:={r}'] for r in RELEASES.values()):
         return
-    if release != ['PKG_RELEASE:=15'] or installed:
+    local = next((new for old, new in RELEASES.items() if release == [f'PKG_RELEASE:={old}']), None)
+    if local is None or installed:
         raise ValueError('unreviewed ath11k package release or partial backport')
     for name, content in payload.items():
         with (directory / name).open('xb') as dest:
             dest.write(content)
-    makefile.write_text(re.sub(r'^PKG_RELEASE:=15$', 'PKG_RELEASE:=18', text, count=1, flags=re.M))
+    makefile.write_text(re.sub(rf'^{re.escape(release[0])}$', f'PKG_RELEASE:={local}', text, count=1, flags=re.M))
 
 
 if __name__ == '__main__':
