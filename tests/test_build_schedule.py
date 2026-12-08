@@ -15,14 +15,14 @@ class BuildScheduleTests(unittest.TestCase):
     def setUpClass(cls):
         cls.workflow = yaml.safe_load(WORKFLOW.read_text())
 
-    def test_direct_daily_cron_at_0630_hong_kong_time(self):
+    def test_direct_daily_cron_at_1200_hong_kong_time(self):
         triggers = self.workflow.get('on', self.workflow.get(True))
         self.assertEqual(triggers['schedule'], [
-            {'cron': '30 6 * * *', 'timezone': 'Asia/Hong_Kong'}])
+            {'cron': '0 12 * * *', 'timezone': 'Asia/Hong_Kong'}])
         self.assertEqual(set(triggers), {'schedule', 'workflow_dispatch'})
-        local = datetime(2026, 12, 1, 6, 30, tzinfo=ZoneInfo('Asia/Hong_Kong'))
+        local = datetime(2026, 12, 1, 12, 0, tzinfo=ZoneInfo('Asia/Hong_Kong'))
         utc = local.astimezone(ZoneInfo('UTC'))
-        self.assertEqual((utc.month, utc.day, utc.hour, utc.minute), (11, 30, 22, 30))
+        self.assertEqual((utc.month, utc.day, utc.hour, utc.minute), (12, 1, 4, 0))
 
     def test_readme_describes_daily_builds_without_a_time(self):
         readme = (ROOT / 'README.md').read_text()
