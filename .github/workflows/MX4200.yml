@@ -192,7 +192,9 @@ jobs:
             cd "$DK_OPENWRT"
             umask 022
             git config --global tar.umask 0022
-            make download -j8
+            # Native download joins recursive makes with semicolons. Fail on
+            # the first child error, without changing its prerequisites or shell.
+            make download -j8 V=s --eval="\$(if \$(filter 0,\$(MAKELEVEL)),download: private .SHELLFLAGS := -ec)"
           '
         }
         matched=${RESTORED_DL_KEY:-}
@@ -298,12 +300,12 @@ jobs:
             mx4200)
               DEVICE=MX4200
               MODELS='Linksys MX4200v1 / MX4200v2'
-              INSTALL="原厂后台刷 \`factory.bin\`，再用 LuCI 刷 \`sysupgrade.bin\`。"
+              INSTALL="原厂后台刷 \`factory.bin\`，再用 LuCI 刷 \`sysupgrade.bin\`，第二步默认写入另一槽。"
               ;;
             mx4300-homewrk)
               DEVICE=MX4300
               MODELS='Linksys MX4300 / HomeWRK'
-              INSTALL="MX4300 在原厂后台刷 \`factory.bin\`；HomeWRK 拆机接 TTL，从 U 盘启动官方 ImmortalWrt ${OFFICIAL_VERSION} 稳定版的 \`initramfs-uImage.itb\`。两者再用 LuCI 刷 \`sysupgrade.bin\`。"
+              INSTALL="MX4300 在原厂后台刷 \`factory.bin\`，再用 LuCI 刷 \`sysupgrade.bin\`，第二步默认写入另一槽。HomeWRK 拆机接 TTL，从 U 盘启动官方 ImmortalWrt ${OFFICIAL_VERSION} 稳定版的 \`initramfs-uImage.itb\`，再用 LuCI 刷 \`sysupgrade.bin\`。"
               ;;
           esac
           VERSION="${DEVICE}-ImmortalWrt-r${WRT_REV}-${WRT_DATE/-/_}"

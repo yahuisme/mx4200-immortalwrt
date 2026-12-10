@@ -187,24 +187,19 @@ def snapshot_assembly_updates(root, texts):
     replace(shared, '\t$(call mklibs,$(1))\n',
             '\t$(call mklibs,$(1))\n'
             '\t$(if $(filter mx-external,$(4)),python3 /cache-scripts/external_packages.py verify-root $(1) $(TOPDIR)/.external-packages/provenance.json)\n')
-    replace(image, '\t$(call apk,$(mkfs_cur_target_dir)) --no-scripts \\\n'
-            '\t\t--repositories-file /dev/null --repository file://$(PACKAGE_DIR_ALL)/packages.adb\n',
-            '\t$(call apk,$(mkfs_cur_target_dir),mx-external) --no-scripts \\\n'
-            '\t\t--repositories-file /dev/null --repository file://$(PACKAGE_DIR_ALL)/packages.adb\n')
+    native_rule, offline_rule, needs_manifest = snapshot_apk_device_rule(texts[image], root / image)
+    replace(image, native_rule, offline_rule)
     # Match every formal board pointing at this native package-list ID. Both
     # images per board consume the same verified target-dir root.
-    rule = '\ntarget-dir-%: FORCE\nifneq ($(CONFIG_USE_APK),)\n'
     # Newer snapshots record the device package manifest before the overlay.
     # Preserve that exact command when present; keep verification after the overlay.
     manifest = '\t$(call package_manifest,$(mkfs_cur_target_dir),1) > $(mkfs_cur_target_dir).manifest\n'
     manifests = texts[image].count(manifest)
-    if manifests > 1 or (not manifests and 'ROOTFS_MANIFEST' in texts[image]):
+    if manifests > 1 or (not manifests and (needs_manifest or 'ROOTFS_MANIFEST' in texts[image])):
         raise ValueError(f'Unsupported upstream assembly boundary: {root / image}')
     rootfs_prefix = '\nendif\n' + (manifest if manifests else '')
     next_rule = '\n$(KDIR)/root.%: kernel_prepare\n'
-    for boundary in (rule, '\t\t-$(apk_target) del $(mkfs_packages_remove))\n',
-                     '\t\t$(apk_target) add $(mkfs_packages_add))\nelse\n',
-                     '\n    ROOTFS_ID/$(1) := $$(if $$(_PROFILE_SET),$$(call mkfs_packages_id,$$(_PACKAGES)))\n',
+    for boundary in ('\n    ROOTFS_ID/$(1) := $$(if $$(_PROFILE_SET),$$(call mkfs_packages_id,$$(_PACKAGES)))\n',
                      '    $$(ROOTFS/$(1)/$(3)): $(if $(TARGET_PER_DEVICE_ROOTFS),target-dir-$$(ROOTFS_ID/$(3)))\n'):
         if texts[image].count(boundary) != 1:
             raise ValueError(f'Unsupported upstream assembly boundary: {root / image}')
@@ -214,6 +209,37 @@ def snapshot_assembly_updates(root, texts):
             '\tpython3 /cache-scripts/external_packages.py verify-device "$(mkfs_cur_target_dir)" "$(TOPDIR)" '
             + boards + '\n' + next_rule)
     return texts
+
+
+def snapshot_apk_device_rule(text, path):
+    # Complete native APK stanzas. Only the helper opts into Aurora's offline
+    # inputs; keep the original info/add/del behavior of each native recipe.
+    call = '$(call apk,$(mkfs_cur_target_dir))'
+    header = 'apk_target = \\\n\t' + call
+    body = (' \\\n\t\t--repositories-file /dev/null --repository file://$(PACKAGE_DIR_ALL)/packages.adb\n\n\n'
+            'target-dir-%: FORCE\nifneq ($(CONFIG_USE_APK),)\n'
+            '\trm -rf $(mkfs_cur_target_dir)\n'
+            '\t$(CP) $(TARGET_DIR_ORIG) $(mkfs_cur_target_dir)\n')
+    legacy = (header + ' --no-scripts' + body +
+              '\t$(if $(mkfs_packages_remove), \\\n'
+              '\t\t-$(apk_target) del $(mkfs_packages_remove))\n'
+              '\t$(if $(mkfs_packages_add), \\\n'
+              '\t\t$(apk_target) add $(mkfs_packages_add))\nelse\n')
+    intersection = (header + body +
+                    '# If mkfs_packages_remove is non-empty, but the grep results in an empty list,\n'
+                    '# apk del will be called without any packages to remove. This is fine, apk will\n'
+                    '# just return successfully in this case.\n'
+                    '\t$(if $(mkfs_packages_remove), \\\n'
+                    '\t\t$(apk_target) del --no-scripts \\\n'
+                    "\t\t\t$$($(apk_target) info | grep -xF $(foreach pkg,$(mkfs_packages_remove),-e '$(pkg)')))\n"
+                    '\t$(if $(mkfs_packages_add), \\\n'
+                    '\t\t$(apk_target) add --no-scripts $(mkfs_packages_add))\nelse\n')
+    if text.count('\napk_target = ') == text.count('\ntarget-dir-%: FORCE\n') == 1:
+        for native, needs_manifest in ((intersection, True), (legacy, False)):
+            offline = native.replace(call, '$(call apk,$(mkfs_cur_target_dir),mx-external)', 1)
+            if native in text or offline in text:
+                return native, offline, needs_manifest
+    raise ValueError(f'Unsupported upstream assembly boundary: {path}')
 
 
 def reviewed_assembly(root, *, installing=False):

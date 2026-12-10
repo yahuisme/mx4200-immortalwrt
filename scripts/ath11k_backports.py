@@ -10,6 +10,13 @@ PAYLOAD = ('990-rxdma-page-frag-24254.patch', '991-mesh-amsdu-26866.patch',
            '992-unique-sta-addr-25520.patch', '993-ce-rx-kmalloc-24713.patch')
 SOURCE_HASH = '6ec76a4cb0988b5382b2fc5053610a56ada90b8ef6a5a4f2807cd433badb9454'
 CHAIN_HASH = 'e4abdec9a759a297021a8d17a9f7b46e92081481d9d263482c757db4b3cf4fc3'
+PREDECESSORS = ('build', 'subsys', 'ath', 'ath5k', 'ath9k', 'ath10k')
+# Match complete predecessor chains to their native release, not to core HEAD.
+PREDECESSOR_HASHES = {
+    '15': {'09d119705b4e52b920cd3336ae92b3420c0afdbb335326b311bbb9dbbb9a26af'},  # 73bc086
+    '20': {'d557723a86314daa774f42c0ee30af9e02cad5a0f3ce98fef42646dff7139e63',  # aea2f22
+           'd8b8273b7c406c6b1b860495f3f7503352843ae0a42ad9fc89d77b9a776e1c8c'},  # 3fa0682
+}
 # Exact upstream -> local release pairs reviewed with the native patch order.
 RELEASES = {'15': '18', '20': '21'}
 
@@ -26,6 +33,27 @@ def chain_hash(paths):
     for path in sorted(paths):
         digest.update(path.name.encode() + b'\0' + sha256(path.read_bytes()).digest())
     return digest.hexdigest()
+
+
+def check_predecessors(recipe, text, release):
+    blocks = re.findall(r'^define Build/Patch\n(.*?)^endef$', text, re.M | re.S)
+    prefix = ('\t$(if $(QUILT),rm -rf $(PKG_BUILD_DIR)/patches; mkdir -p $(PKG_BUILD_DIR)/patches)\n'
+              + ''.join(f'\t$(call PatchDir,$(PKG_BUILD_DIR),$(PATCH_DIR)/{group},{group}/)\n'
+                        for group in (*PREDECESSORS, 'ath11k')))
+    error = 'unreviewed ath11k predecessor chain; check native Build/Patch order and replay'
+    if len(blocks) != 1 or not blocks[0].startswith(prefix):
+        raise ValueError(error)
+    digest = sha256()
+    for group in PREDECESSORS:
+        directory = recipe / 'patches' / group
+        if directory.is_symlink() or not directory.is_dir():
+            raise ValueError(error)
+        paths = list(directory.iterdir())
+        if any(p.is_symlink() or not p.is_file() or p.suffix != '.patch' for p in paths):
+            raise ValueError(error)
+        digest.update(group.encode() + b'\0' + bytes.fromhex(chain_hash(paths)))
+    if digest.hexdigest() not in PREDECESSOR_HASHES[release]:
+        raise ValueError(error)
 
 
 def prepare(root):
@@ -53,10 +81,15 @@ def prepare(root):
             upstream.append(path)
     if chain_hash(upstream) != CHAIN_HASH:
         raise ValueError('unreviewed ath11k patch chain; check upstream absorption and replay')
-    if installed == set(PAYLOAD) and any(release == [f'PKG_RELEASE:={r}'] for r in RELEASES.values()):
-        return
-    local = next((new for old, new in RELEASES.items() if release == [f'PKG_RELEASE:={old}']), None)
-    if local is None or installed:
+    for old, new in RELEASES.items():
+        if installed == set(PAYLOAD) and release == [f'PKG_RELEASE:={new}']:
+            check_predecessors(recipe, text, old)
+            return
+        if not installed and release == [f'PKG_RELEASE:={old}']:
+            check_predecessors(recipe, text, old)
+            local = new
+            break
+    else:
         raise ValueError('unreviewed ath11k package release or partial backport')
     for name, content in payload.items():
         with (directory / name).open('xb') as dest:

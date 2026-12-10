@@ -22,7 +22,7 @@ except ImportError:
 
 PROFILE = load(Path(__file__).resolve().parents[1] / 'user/default')
 SLOTS = {PROFILE['cache_prefix'][kind]: limit for kind, limit in
-         [('tc', 2_000_000_000), ('cc', 3_000_000_000), ('dl', 3_200_000_000)]}
+         [('tc', 2_000_000_000), ('cc', 3_000_000_000), ('dl', 3_300_000_000)]}
 # Independent early bootstrap; keep the existing profile and cache keys intact.
 SLOTS['tb-v1-mx4200-arm64-'] = 1_000_000_000
 BUDGET = 10_000_000_000
@@ -101,8 +101,10 @@ def admit(prefix, archive, key):
         if not path.is_file():
             raise ValueError('replacement archive missing')
         size = path.stat().st_size
-        if not 0 < size <= SLOTS[prefix]:
-            raise ValueError('replacement archive empty or oversized')
+        if size == 0:
+            raise ValueError('replacement archive empty')
+        if size > SLOTS[prefix]:
+            raise ValueError(f'{prefix}: archive exceeds per-entry cap ({size} > {SLOTS[prefix]} bytes)')
         entries = inv()
         used = sum(e['size_in_bytes'] for e in entries)
         # Include wrapper tar/compression expansion and metadata, not just the

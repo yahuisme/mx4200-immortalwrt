@@ -25,6 +25,9 @@ class Ath11kBackports(unittest.TestCase):
         self.lock = patch.object(hook, 'CHAIN_HASH', hook.chain_hash([self.native]))
         self.lock.start()
         self.addCleanup(self.lock.stop)
+        self.predecessors = patch.object(hook, 'check_predecessors')
+        self.predecessors.start()
+        self.addCleanup(self.predecessors.stop)
 
     def test_installs_all_four_and_is_repeatable(self):
         self.assertEqual(hook.PAYLOAD, ('990-rxdma-page-frag-24254.patch',
@@ -135,6 +138,7 @@ class Ath11kBackports(unittest.TestCase):
         shutil.rmtree(self.recipe)
         shutil.copytree(source, self.recipe)
         self.lock.stop()  # Exercise the production guard, not the synthetic lock.
+        self.predecessors.stop()
         native = self.makefile.read_text()
         releases = {'PKG_RELEASE:=15': 'PKG_RELEASE:=18', 'PKG_RELEASE:=20': 'PKG_RELEASE:=21'}
         release, = hook.assignments(native, 'PKG_RELEASE')
@@ -144,6 +148,34 @@ class Ath11kBackports(unittest.TestCase):
             self.assertEqual(len(list(self.patches.glob('*.patch'))), 51)
             for name in hook.PAYLOAD:
                 self.assertEqual((self.patches / name).read_bytes(), (hook.PATCH_DIR / name).read_bytes())
+
+    @unittest.skipUnless(os.environ.get('MX_ATH11K_SOURCE'), 'requires exact selected native mac80211 recipe')
+    def test_exact_selected_source_rejects_shared_predecessor_drift(self):
+        source = Path(os.environ['MX_ATH11K_SOURCE']) / 'package/kernel/mac80211'
+        shutil.rmtree(self.recipe)
+        shutil.copytree(source, self.recipe)
+        self.lock.stop()
+        self.predecessors.stop()
+        for group in ('build', 'subsys', 'ath'):
+            path = next((self.recipe / 'patches' / group).glob('*.patch'))
+            pristine = path.read_bytes()
+            path.write_bytes(pristine + b'\n')
+            with self.subTest(group=group):
+                before = {p: p.read_bytes() for p in self.recipe.rglob('*') if p.is_file()}
+                with self.assertRaisesRegex(ValueError, 'unreviewed ath11k predecessor chain'):
+                    hook.prepare(self.root)
+                self.assertEqual(before, {p: p.read_bytes() for p in self.recipe.rglob('*') if p.is_file()})
+            path.write_bytes(pristine)
+        hook.prepare(self.root)
+        original = self.makefile.read_text()
+        first = '\t$(call PatchDir,$(PKG_BUILD_DIR),$(PATCH_DIR)/build,build/)\n'
+        second = '\t$(call PatchDir,$(PKG_BUILD_DIR),$(PATCH_DIR)/subsys,subsys/)\n'
+        self.assertIn(first + second, original)
+        changed = original.replace(first + second, second + first, 1)
+        self.makefile.write_text(changed)
+        with self.assertRaisesRegex(ValueError, 'unreviewed ath11k predecessor chain'):
+            hook.prepare(self.root)
+        self.assertEqual(self.makefile.read_text(), changed)
 
     @unittest.skipUnless(os.environ.get('MX_BACKPORTS_SOURCE'), 'requires exact fully patched backports source')
     def test_selected_registration_and_mac80211_unique_address_consumer(self):

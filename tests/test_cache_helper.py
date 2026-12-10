@@ -123,18 +123,19 @@ class HelperTests(unittest.TestCase):
                 self.assertEqual(self.admit(size), accepted, self.log)
                 self.assertFalse(self.deletes())
 
-    def test_download_three_gb_pack_and_admission_boundaries(self):
+    def test_download_pack_and_admission_boundaries(self):
         from unittest.mock import patch
+        from contextlib import redirect_stdout
+        from io import StringIO
         from test_cache_key import load, SCRIPT
         cache = load(SCRIPT)
-        self.assertEqual(cache.LIMITS['dl'], 3_200_000_000)
-        self.assertEqual(h.SLOTS[next(p for p in h.SLOTS if p.startswith('dl-'))], 3_200_000_000)
         packed = self.base / 'packed'
         archive = packed / 'dl.tar.gz'
         fixture = json.loads((ROOT / 'tests/fixtures/download-cache-inventory.json').read_text())
         cases = [(size, True) for size in fixture['measured_bytes'].values()]
         cases += [(3_073_054_226, True), (3_062_846_599, True),
-                  (3_200_000_000, True), (3_200_000_001, False)]
+                  (3_237_280_968, True), (3_237_264_647, True),
+                  (3_300_000_000, True), (3_300_000_001, False)]
         for size, accepted in cases:
             with self.subTest(size=size):
                 def compress(args, **kwargs):
@@ -143,14 +144,19 @@ class HelperTests(unittest.TestCase):
                     with archive.open('wb') as output:
                         output.truncate(size)
                 # Only compression is mocked; production pack applies the cap.
-                with patch.object(cache.subprocess, 'run', side_effect=compress):
+                log = StringIO()
+                with patch.object(cache.subprocess, 'run', side_effect=compress), redirect_stdout(log):
                     cache.pack(self.base, packed, 'dl', 'unused')
                 self.assertEqual(archive.exists(), accepted)
                 self.reset([])
                 self.assertEqual(self.admit(size, DL), accepted, self.log)
+                if not accepted:
+                    diagnostic = f'archive exceeds per-entry cap ({size} > 3300000000 bytes)'
+                    self.assertIn(f'dl: {diagnostic}', log.getvalue())
+                    self.assertIn(f'{DL}: {diagnostic}', self.log)
                 self.assertFalse(self.deletes())
 
-    def test_current_paginated_inventory_and_three_gb_double_generation(self):
+    def test_current_paginated_inventory_and_download_double_generation(self):
         from unittest.mock import patch
         fixture = json.loads((ROOT / 'tests/fixtures/download-cache-inventory.json').read_text())
         for distro, pages in fixture['snapshots'].items():
@@ -166,9 +172,9 @@ class HelperTests(unittest.TestCase):
                     for e in inventory:
                         if h.owner(e['key']) == DL:
                             # Conservatively reserve an outer wrapper for the old
-                            # 3 GB inner archive as well as the new candidate.
-                            e['size_in_bytes'] = 3_200_000_000 + h.HEADROOM
-                for size in (fixture['measured_bytes'][distro], 3_200_000_000):
+                            # capped inner archive as well as the new candidate.
+                            e['size_in_bytes'] = 3_300_000_000 + h.HEADROOM
+                for size in (fixture['measured_bytes'][distro], 3_237_280_968, 3_300_000_000):
                     with self.subTest(distro=distro, maximal_old=maximal_old, size=size):
                         self.reset(inventory)
                         self.assertTrue(self.admit(size, DL), self.log)

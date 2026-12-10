@@ -116,7 +116,7 @@ class BootstrapBudgetTests(unittest.TestCase):
         fixture = json.loads((safety.ROOT / 'tests/fixtures/download-cache-inventory.json').read_text())
         self.assertEqual(h.PROFILE['cache_prefix'], {'tc': TC, 'cc': CC, 'dl': DL})
         self.assertEqual(h.SLOTS, {TC: 2_000_000_000, CC: 3_000_000_000,
-                                   DL: 3_200_000_000, TB: 1_000_000_000})
+                                   DL: 3_300_000_000, TB: 1_000_000_000})
         self.assertEqual(h.BUDGET, 10_000_000_000)
         self.assertEqual(h.HEADROOM, 64 * 1024 * 1024)
         self.assertIsNone(h.owner('tc-v1-mx4200-retired'))
@@ -127,7 +127,7 @@ class BootstrapBudgetTests(unittest.TestCase):
                 with self.subTest(distro=distro, old_bootstrap=old_bootstrap):
                     entries = inventory + ([entry(1, TB + 'old', 1_000_000_000 + h.HEADROOM)]
                                            if old_bootstrap else [])
-                    for prefix, size in ((TB, 1_000_000_000), (DL, 3_200_000_000)):
+                    for prefix, size in ((TB, 1_000_000_000), (DL, 3_300_000_000)):
                         self.reset(entries)
                         self.assertTrue(self.admit(size, prefix), self.log)
                         self.assertEqual(self.deletes(), [])
@@ -146,7 +146,7 @@ class BootstrapBudgetTests(unittest.TestCase):
         for prefix, size, accepted in ((TB, 1_000_000_000, True),
                                        (TC, 2_000_000_000, True),
                                        (CC, 3_000_000_000, True),
-                                       (DL, 3_200_000_000, False)):
+                                       (DL, 3_300_000_000, False)):
             inventory = base + [entry(4, TB + 'old', 1_000_000_000 + h.HEADROOM)]
             with self.subTest(prefix=prefix):
                 self.reset(inventory)
@@ -155,12 +155,12 @@ class BootstrapBudgetTests(unittest.TestCase):
                 self.assertEqual(self.snapshot()['entries'], inventory)
 
     def test_maximal_population_first_bootstrap_fits_replacements_decline(self):
-        # Full old/new 3.2 GB download rollover plus bootstrap cannot fit the
+        # Full old/new 3.3 GB download rollover plus bootstrap cannot fit the
         # repository cap. No admission is allowed to borrow pre-delete credit.
         base = [entry(i, prefix + 'old', size + h.HEADROOM)
                 for i, (prefix, size) in enumerate(((TC, 2_000_000_000),
                                                    (CC, 3_000_000_000),
-                                                   (DL, 3_200_000_000)), 1)]
+                                                   (DL, 3_300_000_000)), 1)]
         self.reset(base)
         self.assertTrue(self.admit(1_000_000_000, TB), self.log)
         self.assertEqual(self.deletes(), [])

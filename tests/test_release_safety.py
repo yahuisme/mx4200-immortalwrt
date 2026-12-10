@@ -165,8 +165,8 @@ docker_exec() { shift; "$@"; }
                     self.assertEqual(suffixes[0],suffixes[1])
                     notes=(base/'firmware/mx4300-homewrk/release-notes.md').read_text()
                     self.assertNotIn('`factory.ubi`',notes)
-                    self.assertIn('- 首次安装：MX4300 在原厂后台刷 `factory.bin`；HomeWRK 拆机接 TTL，'
-                                  '从 U 盘启动官方 ImmortalWrt 25.12.2 稳定版的 `initramfs-uImage.itb`。两者再用 LuCI 刷 `sysupgrade.bin`。',
+                    self.assertIn('- 首次安装：MX4300 在原厂后台刷 `factory.bin`，再用 LuCI 刷 `sysupgrade.bin`，第二步默认写入另一槽。'
+                                  'HomeWRK 拆机接 TTL，从 U 盘启动官方 ImmortalWrt 25.12.2 稳定版的 `initramfs-uImage.itb`，再用 LuCI 刷 `sysupgrade.bin`。',
                                   notes.splitlines())
                     from scripts.official_initramfs import load_record, verify
                     record = load_record(official)
@@ -180,7 +180,7 @@ docker_exec() { shift; "$@"; }
                                      ['https://downloads.immortalwrt.org/releases/', source_dir + 'profiles.json',
                                       source_dir + 'sha256sums', record['url']])
                     notes=(base/'firmware/mx4200/release-notes.md').read_text()
-                    self.assertIn('- 首次安装：原厂后台刷 `factory.bin`，再用 LuCI 刷 `sysupgrade.bin`。', notes.splitlines())
+                    self.assertIn('- 首次安装：原厂后台刷 `factory.bin`，再用 LuCI 刷 `sysupgrade.bin`，第二步默认写入另一槽。', notes.splitlines())
                     self.assertNotIn('`factory.ubi`',notes)
                     self.assertNotIn('not found',result.stderr)
                 else:

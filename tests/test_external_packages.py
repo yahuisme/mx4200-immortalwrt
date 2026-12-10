@@ -20,6 +20,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+CURRENT_APK = ROOT / 'tests/fixtures/snapshot-apk-current'
 SOURCE_PACKAGES = ('luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box-tiny',
                    'kmod-tun', 'kmod-inet-diag', 'kmod-nft-tproxy', 'ip-full')
 CPU_PACKAGES = ('luci-app-cpufreq', 'luci-i18n-cpufreq-zh-cn')
@@ -418,16 +419,27 @@ class ExternalPackageTests(unittest.TestCase):
                             download.assert_not_called()
                             self.assertEqual(before, self.tree(root))
 
+    def test_native_current_snapshot_make_cache_and_isolated_root(self):
+        self.native_snapshot_make_cache_and_isolated_root(CURRENT_APK, current=True)
+
     def test_native_snapshot_make_cache_and_isolated_root(self):
+        self.native_snapshot_make_cache_and_isolated_root(fixture(self, 'MX_APK_SOURCE_FIXTURE'))
+
+    def native_snapshot_make_cache_and_isolated_root(self, source, *, current=False):
         """Execute native install/key/copy rules with harmless APK boundaries."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            shutil.copytree(fixture(self, 'MX_APK_SOURCE_FIXTURE'), root, dirs_exist_ok=True)
+            shutil.copytree(source, root, dirs_exist_ok=True)
+            if current:
+                proof = json.loads((root / 'provenance.json').read_text())
+                self.assertEqual(proof['revision'], '3fa0682adfb7909da58c5e5431b56f884b7575a0')
+                for name in ('package/Makefile', 'include/rootfs.mk', 'include/image.mk', 'include/version.mk'):
+                    self.assertEqual(hashlib.sha256((root / name).read_bytes()).hexdigest(), proof['sha256'][name])
             image_path = root / 'include/image.mk'
             image = image_path.read_text()
             manifest = '\t$(call package_manifest,$(mkfs_cur_target_dir),1) > $(mkfs_cur_target_dir).manifest\n'
             prepare = '\t$(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR)/files)\n'
-            if manifest not in image:
+            if not current and manifest not in image:
                 # Replay the new native command even with the older bundled fixture.
                 self.assertEqual(image.count('\nendif\n' + prepare), 1)
                 image = image.replace('\nendif\n' + prepare, '\nendif\n' + manifest + prepare)
@@ -437,19 +449,30 @@ class ExternalPackageTests(unittest.TestCase):
             if 'ROOTFS_MANIFEST' not in without_producer:
                 # The older bundled fixture also lacks the new manifest consumer.
                 without_producer += '\npackage_in_rootfs = $(if $(ROOTFS_MANIFEST),$(1),$(2))\n'
+            drift = ('$(apk_target) del --no-scripts', '$(apk_target) add --no-scripts',
+                     'info | grep -xF', '$(CP) $(TARGET_DIR_ORIG) $(mkfs_cur_target_dir)\n# If') if current else ()
             for invalid in (image.replace(manifest, manifest * 2),
                             image.replace(manifest, manifest.replace(',1)', ',2)')),
-                            without_producer):
+                            without_producer, *(image.replace(marker, 'changed-boundary', 1) for marker in drift)):
+                self.assertNotEqual(invalid, image)
                 image_path.write_text(invalid)
                 before = self.tree(root)
-                with self.assertRaisesRegex(ValueError, 'Unsupported upstream assembly boundary'):
-                    helper().prepare(root)
-                self.assertEqual(before, self.tree(root))
+                for gate in (helper().preflight, helper().prepare):
+                    with self.assertRaisesRegex(ValueError, 'Unsupported upstream assembly boundary'):
+                        gate(root)
+                    self.assertEqual(before, self.tree(root))
             image_path.write_text(image)
             (root / '.config').write_text('CONFIG_USE_APK=y\nCONFIG_TARGET_ARCH_PACKAGES="aarch64_cortex-a53"\n')
             helper().prepare(root)
+            prepared = self.tree(root)
+            helper().prepare(root)
+            self.assertEqual(prepared, self.tree(root))
+            if current:
+                for path in ('include/rootfs.mk', 'package/Makefile'):
+                    self.assertEqual((root / path).read_bytes().count(b'libdeflate-gzip'),
+                                     (source / path).read_bytes().count(b'libdeflate-gzip'))
             (root / 'include/feeds.mk').touch()
-            for name in ('packages.adb', 'bin/tar', 'bin/gzip', '.build'):
+            for name in ('packages.adb', 'bin/tar', 'bin/gzip', 'bin/libdeflate-gzip', '.build'):
                 path = root / name
                 path.parent.mkdir(exist_ok=True)
                 path.write_text('native key input\n')
@@ -457,11 +480,15 @@ class ExternalPackageTests(unittest.TestCase):
             for name in ('base-files', 'libc', 'kernel'):
                 (root / (name + '.version')).write_text('1-rc2\n')
             for name, body in (
-                ('bin/apk', 'printf "<%s>\\n" "$@" >> args; echo apk >> events; '
-                            'case " $* " in *" del "*) [ "${FAIL_DEL:-no}" = yes ] && exit 9; '
+                ('bin/apk', 'printf "<%s>\\n" "$@" >> args; '
+                            'case " $* " in *" info "*) echo info >> events; sed -n "s/^P://p" device/lib/apk/db/installed; exit;; esac; '
+                            'echo apk >> events; case " $* " in *" del "*) [ "${FAIL_DEL:-no}" = yes ] && exit 9; '
+                            'case "$*" in *" del --no-scripts") exit 0;; esac; '
                             'rm -f device/lib/apk/db/installed; cp homewrk-db device/lib/apk/db/installed; '
                             'find device -name "*advanced-reboot*" -type f -delete;; '
-                            '*" add native-extra "*) printf "\\nP:native-extra\\nV:2.0~new-r1\\n" >> device/lib/apk/db/installed;; esac'),
+                            '*" add native-extra "*|*" add --no-scripts native-extra "*) '
+                            '[ "${FAIL_ADD:-no}" = no ] || exit 8; '
+                            'printf "\\nP:native-extra\\nV:2.0~new-r1\\n" >> device/lib/apk/db/installed;; esac'),
                 ('hash', 'sha256sum | cut -d " " -f1'),
             ):
                 path = root / name
@@ -505,7 +532,7 @@ class ExternalPackageTests(unittest.TestCase):
                 'ROOTFS_ID/linksys_mx4200v1:=test\nROOTFS_ID/linksys_mx4200v2:=test\n'
                 'ROOTFS_ID/linksys_mx4300:=peer\nROOTFS_ID/linksys_homewrk:=homewrk-test\n'
                 'ifeq ($(DEVICE_OVERRIDE),yes)\nROOTFS_ID/linksys_mx4200v1:=homewrk-test\nendif\n'
-                'mkfs_packages_remove = $(if $(filter homewrk-test,$*),luci-app-advanced-reboot luci-i18n-advanced-reboot-zh-cn)\n'
+                'mkfs_packages_remove = $(if $(filter homewrk-test,$*),luci-app-advanced-reboot luci-i18n-advanced-reboot-zh-cn $(EXTRA_REMOVE))\n'
                 + device + '\nFORCE:\n'
                 'ramboot:\n\tmkdir -p ram\n\t$(call apk,ram) add luci\n\t$(call prepare_rootfs,ram)\n'
                 # All tool/index inputs are prebuilt for this make test.
@@ -562,7 +589,25 @@ class ExternalPackageTests(unittest.TestCase):
                 self.assertEqual((target_root / helper().RUNTIME_FEEDS).is_file(), formal)
                 self.assertEqual((target_root / 'etc/apk/keys/eamonxg.pem').is_file(), formal)
 
-            self.assertEqual(run('target-dir-homewrk-test').returncode, 0)
+            for name in ('args', 'events'):
+                (root / name).unlink(missing_ok=True)
+            result = run('target-dir-homewrk-test', EXTRA_REMOVE='missing-pkg' if current else '')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            if current:
+                self.assertEqual((root / 'events').read_text().splitlines(), ['info', 'apk', 'apk', 'manifest', 'verify'])
+                args = (root / 'args').read_text()
+                self.assertIn('<del>\n<--no-scripts>\n<luci-i18n-advanced-reboot-zh-cn>\n<luci-app-advanced-reboot>\n', args)
+                self.assertNotIn('<missing-pkg>', args)
+                self.assertIn('<add>\n<--no-scripts>\n<native-extra>', args)
+                self.assertEqual(args.count('<--no-network>'), 3)
+                # No installed match is a successful empty native del, not a
+                # failed grep that stops add/manifest or an unfiltered removal.
+                (root / 'args').unlink()
+                result = run('target-dir-test', mkfs_packages_remove='missing-pkg')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                args = (root / 'args').read_text()
+                self.assertIn('<del>\n<--no-scripts>\n<--root>\n', args)
+                self.assertNotIn('<missing-pkg>', args)
             self.assertEqual(run('target-dir-peer').returncode, 0)
             self.assertEqual((root / 'device.manifest').read_text(), 'native-manifest\n')
             manifests = root / '.device-manifests'
@@ -635,9 +680,17 @@ class ExternalPackageTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('Ambiguous HomeWRK device root', result.stderr)
             self.assertEqual(self.tree(manifests), before)
-            result = run('target-dir-homewrk-test', FAIL_DEL='yes')
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn('HomeWRK Advanced Reboot residue', result.stderr)
+            for fault, status in (('FAIL_DEL', 9), ('FAIL_ADD', 8)) if current else (('FAIL_DEL', 9),):
+                (root / 'events').unlink()
+                result = run('target-dir-homewrk-test', **{fault: 'yes'})
+                self.assertNotEqual(result.returncode, 0)
+                if current:
+                    self.assertIn(f'Error {status}', result.stderr)
+                    self.assertEqual((root / 'events').read_text().splitlines(),
+                                     ['info', 'apk'] if status == 9 else ['info', 'apk', 'apk'])
+                else:
+                    self.assertIn('HomeWRK Advanced Reboot residue', result.stderr)
+                self.assertEqual(self.tree(manifests), before)
             orphan = root / 'files' / advanced[0]
             orphan.parent.mkdir(parents=True)
             orphan.write_text('orphan menu from common overlay')

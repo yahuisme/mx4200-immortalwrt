@@ -38,7 +38,7 @@ install_cc() {
 make() {
     case "$1" in
         download)
-            [ "$*" = 'download -j8' ] || return 97
+            [ "$#" = 4 ] && [ "$2" = -j8 ] && [ "$3" = V=s ] && [[ "$4" == --eval=* ]] || return 97
             [ "$(umask)" = "$EXPECTED_UMASK" ] || return 96
             if [ "$EXPECTED_UMASK" = 0022 ]; then [ -f "$DK_OPENWRT/tar-umask" ] || return 95; fi
             printf 'download\n' >> "$LOG"
@@ -68,6 +68,49 @@ export -f docker_exec install_cc make python3 git
 
 
 class DownloadWorkflowTests(unittest.TestCase):
+    def test_real_recursive_make_failure_and_hash_retry(self):
+        # Native top-level recipe from ImmortalWrt 3fa0682 include/toplevel.mk.
+        recipe = '\t@+$(foreach dir,$(DOWNLOAD_DIRS),$(SUBMAKE) $(dir);)\n'
+        item = step('Download sources')
+        for fault, key, visits, status, matched in (
+            ('none', 'seed', 1, 0, 'matched-key=seed\n'),
+            ('transport', 'seed', 1, 2, ''),
+            ('corrupt', 'seed', 2, 0, 'matched-key=\n'),
+            ('corrupt', '', 1, 2, ''),
+            ('repeat', 'seed', 2, 2, ''),
+        ):
+            with self.subTest(fault=fault, key=key), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'Makefile').write_text(
+                    'SUBMAKE = umask 022; $(MAKE) -f child.mk\n'
+                    'DOWNLOAD_DIRS = tools/download toolchain/download package/download target/download\n'
+                    'download: prerequisite\n' + recipe +
+                    'prerequisite:\n\t@false; echo prerequisite >> calls\n')
+                (root / 'child.mk').write_text(r'''%/download:
+	@$(MAKE) -f child.mk download SECTION="$@"
+download:
+	@false; echo "$(SECTION)" >> calls
+	@if [ "$(SECTION)" = toolchain/download ] && [ -f broken ]; then \
+	   if [ "$$FAULT" != transport ]; then \
+	      if [ "$$FAULT" != repeat ]; then rm broken; fi; \
+	      [ '$(V)' != s ] || echo 'Hash of the local file fixture.tar does not match (file: aa, requested: bb) - deleting download.' >&2; \
+	   fi; exit 19; fi
+''')
+                if fault != 'none':
+                    (root / 'broken').touch()
+                env = dict(os.environ, DK_OPENWRT=tmp, RESTORED_DL_KEY=key,
+                           GITHUB_OUTPUT=str(root / 'output'), FAULT=fault)
+                result = subprocess.run(['bash', '-e', '-c',
+                                         'docker_exec() { shift; "$@"; }; git() { :; }; export -f git\n' + item['run']],
+                                        cwd=root, env=env, text=True, capture_output=True, timeout=15)
+                calls = (root / 'calls').read_text().splitlines()
+                output = root / 'output'
+                self.assertEqual(result.returncode, status, (calls, result.stdout, result.stderr))
+                self.assertEqual(calls.count('toolchain/download'), visits)
+                self.assertEqual(calls.count('prerequisite'), visits)
+                self.assertEqual(calls.count('target/download'), int(status == 0))
+                self.assertEqual(output.read_text() if output.exists() else '', matched)
+
     def test_download_is_after_all_restores_before_compile(self):
         source = step('inputs')
         self.assertNotIn('make download', source['run'])

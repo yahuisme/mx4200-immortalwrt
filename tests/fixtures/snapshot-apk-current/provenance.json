@@ -1,0 +1,10 @@
+{
+  "repository": "https://github.com/immortalwrt/immortalwrt",
+  "revision": "3fa0682adfb7909da58c5e5431b56f884b7575a0",
+  "sha256": {
+    "include/image.mk": "c362df96c0729a981a111802ee15c326176b8c4596b2c27f7cac433108a768e4",
+    "include/rootfs.mk": "bd906685cf7a1877ad92c89f9e673985cd302c38c8baf7b0f2c5043bcf6d0180",
+    "include/version.mk": "345af91717f7e9a88d843cf7e62a4e8672c7b1a3a24830c8bfb50910520b4529",
+    "package/Makefile": "f1650f8a166622d719e5050bd7a52fe6e94a441013a0a520bf9abc3c459fd523"
+  }
+}
