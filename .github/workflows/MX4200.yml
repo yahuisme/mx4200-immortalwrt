@@ -3,9 +3,9 @@ name: MX4200 ImmortalWrt Builds
 on:
   workflow_dispatch:
 
-  # Daily at 08:00 Hong Kong time.
+  # Daily at 08:35 Hong Kong time.
   schedule:
-    - cron: '0 8 * * *'
+    - cron: '35 8 * * *'
       timezone: Asia/Hong_Kong
 concurrency:
   group: mx4200-build
