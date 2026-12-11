@@ -15,10 +15,12 @@ class AuroraDefaultsTests(unittest.TestCase):
     def test_only_two_preferences_change_in_native_boot(self):
         with tempfile.TemporaryDirectory() as tmp:
             fixture = self.fixture(tmp)
+            fixture.uci('add_list', 'aurora.theme.extra=from-80-aurora')
             before = fixture.uci('show', 'aurora')
             fixture.boot()
             self.assertFalse(fixture.script.exists())
             self.assertEqual(fixture.uci('show', 'aurora'), before.replace("'mega-menu'", "'sidebar'").replace("'0.5rem'", "'0.125rem'"))
+            self.assertEqual(fixture.uci('changes'), '')
 
     def test_retained_upgrade_is_untouched(self):
         for retained in ('sysupgrade.tgz', 'tmp/sysupgrade.tar'):

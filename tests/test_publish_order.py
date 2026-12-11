@@ -53,6 +53,8 @@ class CachePublicationIntegrationTests(unittest.TestCase):
                 (base / directory).mkdir()
             state = base / 'state.json'
             old = [entry(1, 'cc-v1-mx4200-arm64.old'), entry(2, 'tc-v1-mx4200-arm64-old'), entry(3, 'dl-v1-mx4200-arm64.old')]
+            if fault == 'cache-conflict':
+                old.append(entry(4, 'cc-v1-mx4200-arm64.new'))
             state.write_text(json.dumps(dict(entries=old, calls=[], reads=0,
                                              fail_reads=[2] if fault == 'readback' else [8] if fault == 'bootstrap_readback' else [])))
             gh = GH.replace("if a == ['api', '--paginate'", GRAPHQL_STUB + r"""
@@ -219,7 +221,7 @@ export -f make docker_exec docker sudo python3 git official_download
                     rc = 23 if ((fault == 'save' and item['uses'] == 'actions/cache/save@v6') or
                                    (fault == 'bootstrap_save' and item.get('with', {}).get('path') == 'tbarchive') or
                                    (fault == 'upload' and item['uses'] == 'actions/upload-artifact@v7')) else 0
-                    if not rc and item['uses'] == 'actions/cache/save@v6':
+                    if not rc and item['uses'] == 'actions/cache/save@v6' and fault not in ('cache-conflict', 'cache-no-write'):
                         inventory = json.loads(state.read_text())
                         inventory['entries'].append(entry(100+len(executed), render(item['with']['key'], values)))
                         state.write_text(json.dumps(inventory))
@@ -365,6 +367,22 @@ export -f make docker_exec docker sudo python3 git official_download
         self.assertEqual(outcomes['Prune old download caches'], 'skipped', log)
         self.assertIn(3, {item['id'] for item in inventory['entries']}, log)
         self.assertIn('Download cache archive unavailable', log)
+
+    def test_cache_conflict_or_warning_only_save_keeps_seed_and_allows_publication(self):
+        for fault in ('cache-conflict', 'cache-no-write'):
+            with self.subTest(fault=fault):
+                outcomes, _, inventory, log = self.replay(fault)
+                conflict = fault == 'cache-conflict'
+                self.assertEqual(outcomes['Save compiler cache'], 'skipped' if conflict else 'success', log)
+                self.assertEqual(outcomes['Prune old compiler caches'], 'skipped' if conflict else 'failure', log)
+                self.assertIn('candidate key already exists on the current ref' if conflict else
+                              'no new positive-size cache ID', log)
+                self.assertIn(1, {row['id'] for row in inventory['entries']}, log)
+                self.assertNotIn(['cache', 'delete', '1'], inventory['calls'], log)
+                for name in ('Validate and stage firmware', 'Collect build record', 'Upload build record',
+                             'Publish firmware and prune releases'):
+                    self.assertEqual(outcomes[name], 'success', log)
+                self.assertEqual(sum(call[:2] == ['release', 'create'] for call in inventory['calls']), 2, log)
 
     def test_full_compile_stage_cache_publish_failure_matrix(self):
         for fault in ('none', 'download', 'compile', 'validation', 'official-download', 'cancel', 'package', 'save', 'readback', 'publish', 'metadata', 'upload', 'bootstrap_pack', 'bootstrap_save', 'bootstrap_readback'):

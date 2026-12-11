@@ -295,8 +295,8 @@ class HelperTests(unittest.TestCase):
                 entry(7, 'tc-v1-mx4200-arm64-other', ref='refs/heads/other'),
                 entry(8, 'dl-v1-mx4200-arm64.peer')]
 
-    def cleanup(self, key='tc-v1-mx4200-arm64-new', prefix=TC):
-        return self.run_helper('cleanup', prefix, key)
+    def cleanup(self, key='tc-v1-mx4200-arm64-new', prefix=TC, before='[]'):
+        return self.run_helper('cleanup', prefix, key, before)
 
     def test_delayed_save_visibility_rechecks_before_deleting(self):
         from unittest.mock import patch
@@ -315,10 +315,34 @@ class HelperTests(unittest.TestCase):
                             patch('time.sleep') as sleep, \
                             patch.object(h.subprocess, 'run') as delete:
                         delete.side_effect = lambda *a, **kw: self.assertEqual(inv.call_count, 3)
-                        self.assertTrue(h.cleanup(prefix, keep))
+                        self.assertTrue(h.cleanup(prefix, keep, '[2,3]'))
                         self.assertEqual(inv.call_count, 4)
                         self.assertEqual([c.args[0] for c in sleep.call_args_list], [2, 4])
                         delete.assert_called_once_with(['gh', 'cache', 'delete', '2'], check=True)
+
+    def test_admission_rejects_same_ref_key_even_if_empty(self):
+        for prefix in h.SLOTS:
+            for size, ref in ((0, REF), (100, REF), (100, 'refs/heads/peer')):
+                with self.subTest(prefix=prefix, size=size, ref=ref):
+                    self.out.unlink(missing_ok=True)
+                    inventory = [entry(7, prefix + 'old'), entry(3, prefix + 'new', size, ref)]
+                    self.reset(inventory)
+                    self.assertEqual(self.admit(100, prefix), ref != REF, self.log)
+                    self.assertEqual(self.out.read_text(), 'save=false\n' if ref == REF else
+                                     'before-ids=[3,7]\nsave=true\n')
+                    self.assertEqual(self.snapshot()['entries'], inventory)
+                    self.assertFalse(self.deletes())
+
+    def test_cleanup_requires_valid_proof_and_id_absent_from_admission(self):
+        from unittest.mock import patch
+        inventory = self.caches()
+        for proof, reads in (('[1,2,3,4,5,6,7,8]', 3), ('', 0), ('{}', 0), ('[true]', 0), ('[0]', 0)):
+            with self.subTest(proof=proof), patch.dict(os.environ, self.env), patch.object(h.time, 'sleep'):
+                self.reset(inventory)
+                self.assertFalse(h.cleanup(TC, TC + 'new', proof))
+                self.assertEqual(self.snapshot()['reads'], reads)
+                self.assertEqual(self.snapshot()['entries'], inventory)
+                self.assertFalse(self.deletes())
 
     def test_visibility_retry_is_bounded_and_fails_closed(self):
         from unittest.mock import patch
@@ -330,7 +354,7 @@ class HelperTests(unittest.TestCase):
                     patch.object(h, 'inv', return_value=pending) as inv, \
                     patch('time.sleep') as sleep, \
                     patch.object(h.subprocess, 'run') as delete:
-                self.assertFalse(h.cleanup(prefix, keep))
+                self.assertFalse(h.cleanup(prefix, keep, '[2,3]'))
                 self.assertEqual(inv.call_count, 3)
                 self.assertEqual([c.args[0] for c in sleep.call_args_list], [2, 4])
                 delete.assert_not_called()
@@ -338,7 +362,7 @@ class HelperTests(unittest.TestCase):
                 patch.object(h, 'inv', side_effect=[[old], OSError('API unavailable')]) as inv, \
                 patch('time.sleep') as sleep, \
                 patch.object(h.subprocess, 'run') as delete:
-            self.assertFalse(h.cleanup(prefix, keep))
+            self.assertFalse(h.cleanup(prefix, keep, '[2,3]'))
             self.assertEqual(inv.call_count, 2)
             delete.assert_not_called()
 

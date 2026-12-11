@@ -25,9 +25,6 @@ RUNTIME_FEEDS = 'etc/apk/repositories.d/customfeeds.list'
 NATIVE_PROXY_PACKAGES = frozenset(('luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn',
                                    'sing-box-tiny', 'kmod-tun', 'kmod-inet-diag', 'kmod-nft-tproxy', 'ip-full'))
 DEVICE_ROOTFS_PREPARE = '\t$(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR)/files)\n'
-ADVANCED_REBOOT_CHECK = '\tpython3 /cache-scripts/external_packages.py verify-advanced-reboot $(mkfs_cur_target_dir) '
-HOMEWRK_ROOT = '$(filter $*,$(ROOTFS_ID/linksys_homewrk))'
-OTHER_ROOT = '$(filter $*,$(foreach model,mx4200v1 mx4200v2 mx4300,$(ROOTFS_ID/linksys_$(model))))'
 FORMAL_BOARDS = ('linksys_homewrk', 'linksys_mx4200v1', 'linksys_mx4200v2', 'linksys_mx4300')
 DEVICE_MANIFESTS = '.device-manifests'
 ADVANCED_REBOOT_PACKAGES = {'luci-app-advanced-reboot', 'luci-i18n-advanced-reboot-zh-cn'}
@@ -49,87 +46,19 @@ def put(root, name, text):
     path.write_text(text)
 
 
-def reviewed_version(root, config):
-    """Recognize the official Snapshot and numeric stable version templates.
-
-    Latest-release selection belongs to the official-source resolver, not this
-    compatibility check. Future stable versions need no version-list update.
-    """
+def require_snapshot(root, config):
+    """Recognize the official Snapshot templates; stable USB is independent."""
     text = (root / 'include/version.mk').read_text()
     assignments = re.findall(r'^VERSION_NUMBER\s*[:+?]?=.*$', text, re.M)
-    number = r'(SNAPSHOT|[0-9]+\.[0-9]+\.[0-9]+)'
-    version = None
-    if len(assignments) == 1:
-        version = re.fullmatch(r'VERSION_NUMBER:=' + number, assignments[0])
-    elif (len(assignments) == 2 and
-          assignments[0] == 'VERSION_NUMBER:=$(call qstrip,$(CONFIG_VERSION_NUMBER))'):
-        version = re.fullmatch(r'VERSION_NUMBER:=\$\(if \$\(VERSION_NUMBER\),\$\(VERSION_NUMBER\),' +
-                               number + r'\)', assignments[1])
-    if version is None:
-        raise ValueError('External APK feeds require numeric ImmortalWrt stable or reviewed ImmortalWrt Snapshot')
+    if assignments not in (
+        ['VERSION_NUMBER:=SNAPSHOT'],
+        ['VERSION_NUMBER:=$(call qstrip,$(CONFIG_VERSION_NUMBER))',
+         'VERSION_NUMBER:=$(if $(VERSION_NUMBER),$(VERSION_NUMBER),SNAPSHOT)'],
+    ):
+        raise ValueError('External APK feeds require reviewed ImmortalWrt Snapshot')
     overrides = re.findall(r'^CONFIG_VERSION_NUMBER=(.*)$', config, re.M)
-    if len(overrides) > 1 or (overrides and overrides[0] not in ('""', '"' + version[1] + '"')):
-        raise ValueError('External APK feeds require numeric ImmortalWrt stable or reviewed ImmortalWrt Snapshot without version override')
-    return version[1]
-
-
-def assembly_updates(root, version, texts):
-    """Stage every replacement in memory; unsupported sources cannot partially write."""
-    if version == 'SNAPSHOT':
-        return snapshot_assembly_updates(root, texts)
-    common = texts['package/Makefile']
-    image = texts['include/image.mk']
-    # Stable's native rule keys each root by the hash of the device package
-    # list, not the board name. Several non-HomeWRK devices may share one ID.
-    rule = '\ntarget-dir-%: FORCE\nifneq ($(CONFIG_USE_APK),)\n'
-    rootfs_end = '\nendif\n' + DEVICE_ROOTFS_PREPARE
-    next_rule = '\n$(KDIR)/root.%: kernel_prepare\n'
-    for boundary in ('$(call apk,$(mkfs_cur_target_dir)) --no-scripts', rule, rootfs_end,
-                     '\t\t-$(apk_target) del $(mkfs_packages_remove))\n'
-                     '\t$(if $(mkfs_packages_add), \\\n\t\t$(apk_target) add $(mkfs_packages_add))\nelse\n',
-                     '\n    ROOTFS_ID/$(1) := $$(if $$(_PROFILE_SET),$$(call mkfs_packages_id,$$(_PACKAGES)))\n',
-                     '    $$(ROOTFS/$(1)/$(3)): $(if $(TARGET_PER_DEVICE_ROOTFS),target-dir-$$(ROOTFS_ID/$(3)))\n',
-                     next_rule):
-        if image.count(boundary) != 1:
-            raise ValueError('Unsupported upstream assembly boundary: include/image.mk')
-    if not image.index(rule) < image.index(rootfs_end) < image.index(next_rule):
-        raise ValueError('Unsupported upstream assembly boundary: include/image.mk')
-    for boundary in ('\t\t--repositories-file /dev/null --repository file://$(PACKAGE_DIR_ALL)/packages.adb \\\n',
-                     '\t\t$(if $(CONFIG_SIGNED_PACKAGES),,--allow-untrusted) \\\n',
-                     *('"' + name + '=$(shell cat $(STAGING_DIR)/' + name + '.version)"'
-                       for name in ('base-files', 'libc', 'kernel'))):
-        if common.count(boundary) != 1:
-            raise ValueError('Unsupported upstream assembly boundary: package/Makefile')
-    # Reviewed stable has a direct install recipe, not snapshot's cached/eval path.
-    if ('rootfs_cache' in common or '$(eval ROOTFS_KEY' in common or
-            common.count('$(curdir)/install: $(TMP_DIR)/.build $(curdir)/merge $(curdir)/merge-index\n') != 1):
-        raise ValueError('Unsupported upstream assembly boundary: package/Makefile')
-    def replace(name, old, new):
-        texts[name] = replace_once(texts[name], old, new, root / name)
-    # Both package/install and per-device add/del call this shared helper.
-    replace('include/rootfs.mk', 'apk = \\\n',
-            'include $(TOPDIR)/.external-packages.mk\n\napk = \\\n')
-    replace('include/rootfs.mk',
-            '\t--keys-dir $(if $(APK_KEYS),$(APK_KEYS),$(TOPDIR)) \\\n',
-            '\t--keys-dir $(TOPDIR)/.external-packages/keys \\\n'
-            '\t--no-network $(MX_EXTERNAL_REPOSITORIES) \\\n')
-    # Stable has no cache-key eval; snapshot verification must precede native add.
-    replace('package/Makefile',
-            '\t$(call apk,$(TARGET_DIR)) add --no-cache --initdb --no-scripts --arch $(ARCH_PACKAGES) \\\n',
-            '\tpython3 /cache-scripts/external_packages.py snapshot $(TOPDIR) $(STAGING_DIR_HOST)/bin/apk\n'
-            '\t$(call apk,$(TARGET_DIR)) add --no-cache --initdb --no-scripts --arch $(ARCH_PACKAGES) \\\n')
-    replace('package/Makefile',
-            '\t\t$$(cat $(TMP_DIR)/apk_install_list) \\\n',
-            '\t\t$$(cat $(TMP_DIR)/apk_install_list) $(MX_EXTERNAL_PACKAGES) \\\n')
-    replace('include/rootfs.mk',
-            '\t$(call mklibs,$(1))\n',
-            '\t$(call mklibs,$(1))\n'
-            '\tpython3 /cache-scripts/external_packages.py verify-root $(1) $(TOPDIR)/.external-packages/provenance.json\n')
-    # Native Make ignores failure of apk del. Check the package DB and
-    # payload only after both native APK operations and the overlay copy.
-    replace('include/image.mk', rootfs_end + next_rule, rootfs_end + ADVANCED_REBOOT_CHECK +
-            f'$(if {HOMEWRK_ROOT},$(if {OTHER_ROOT},unknown,homewrk),$(if {OTHER_ROOT},other,unknown))\n' + next_rule)
-    return texts
+    if overrides not in ([], ['""'], ['"SNAPSHOT"']):
+        raise ValueError('External APK feeds require reviewed ImmortalWrt Snapshot without version override')
 
 
 def snapshot_assembly_updates(root, texts):
@@ -245,7 +174,7 @@ def snapshot_apk_device_rule(text, path):
 def reviewed_assembly(root, *, installing=False):
     config_path = root / '.config'
     config = config_path.read_text() if installing or config_path.exists() else ''
-    version = reviewed_version(root, config)
+    require_snapshot(root, config)
     for symbol, expected in (('USE_APK', 'y'), ('TARGET_ARCH_PACKAGES', f'"{ARCH}"')):
         values = re.findall(rf'^(?:CONFIG_{symbol}=(.*)|# CONFIG_{symbol} is not set)$', config, re.M)
         # The recipe fragment can omit native defaults before defconfig. Reject
@@ -253,14 +182,14 @@ def reviewed_assembly(root, *, installing=False):
         if values != [expected] and (installing or values):
             raise ValueError('External APK feeds require APK and ' + ARCH)
     texts = {name: (root / name).read_text() for name in ('include/rootfs.mk', 'package/Makefile', 'include/image.mk')}
-    updates = assembly_updates(root, version, texts.copy())
+    updates = snapshot_assembly_updates(root, texts.copy())
     if installing:
         # Recognized pristine recipes are safe to prepare, but not to refresh
         # from: all assembly changes must already be in place before writes.
         for name, updated in updates.items():
             if updated != texts[name]:
                 raise ValueError('External APK assembly is not prepared: ' + name)
-    return version, updates
+    return updates
 
 
 def preflight(root):
@@ -282,13 +211,12 @@ def make_fragment():
 
 def prepare(root):
     root = Path(root).resolve()
-    version, updates = reviewed_assembly(root)  # Check all boundaries before writing.
+    updates = reviewed_assembly(root)  # Check all boundaries before writing.
     for name, text in updates.items():
         put(root, name, text)
     (root / '.external-packages.mk').write_bytes(make_fragment())
     # Runtime entries are editable by LuCI and contain no builder paths.
-    overlay = '.external-packages/files' if version == 'SNAPSHOT' else 'files'
-    put(root / overlay, RUNTIME_FEEDS, runtime_feeds())
+    put(root / '.external-packages/files', RUNTIME_FEEDS, runtime_feeds())
 
 
 def download(url, path):
@@ -304,7 +232,7 @@ def digest(path):
 def snapshot(root, apk, repositories=None):
     root, apk = Path(root).resolve(), str(Path(apk).resolve())
     repositories = repositories or REPOSITORIES
-    version, _ = reviewed_assembly(root, installing=True)  # Recheck before refreshing provenance.
+    reviewed_assembly(root, installing=True)  # Recheck before refreshing provenance.
     fragment = root / '.external-packages.mk'
     if fragment.is_symlink() or not fragment.is_file() or fragment.read_bytes() != make_fragment():
         raise ValueError('External APK assembly is not prepared: .external-packages.mk')
@@ -374,10 +302,9 @@ def snapshot(root, apk, repositories=None):
             if target.exists():
                 shutil.rmtree(target)
             shutil.move(str(stage / name), target)
-        overlay = '.external-packages/files' if version == 'SNAPSHOT' else 'files'
         for tag in repositories:
             key = destination / 'keys' / (tag + '.pem')
-            target = root / overlay / 'etc/apk/keys' / key.name
+            target = destination / 'files/etc/apk/keys' / key.name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(key, target)
         (destination / 'provenance.json').write_text(json.dumps(record, indent=2) + '\n')
@@ -581,8 +508,6 @@ if __name__ == '__main__':
         snapshot(*sys.argv[2:])
     elif sys.argv[1] == 'verify-root':
         verify_root(*sys.argv[2:])
-    elif sys.argv[1] == 'verify-advanced-reboot':
-        verify_advanced_reboot(*sys.argv[2:])
     elif sys.argv[1] == 'verify-device':
         verify_device(*sys.argv[2:])
     else:

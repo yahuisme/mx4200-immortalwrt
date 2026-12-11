@@ -26,6 +26,7 @@ STABLE_LUCI = 'd6167ea0645cbd1327708d85f94824f42d0eb872'
 SNAPSHOT_LUCI = '319f7c96e3530246cf91cfdd9bacb3fa44dc3a4e'
 RUN_48458546000_LUCI = 'f510ed8fb75c05df11f00b660bf8a45364b56ac6'
 RUN_48458546000_CUSTOM = '2e2f53f8ded104e53a0226da29b099e60ec3d797'
+CURRENT_REVIEWED_CUSTOM = '89a7d59df5debd1c71d31895c471b76a66906284'
 # The menu blobs at this later pair match the existing Snapshot fixture exactly.
 SAME_SNAPSHOT_MENUS = ('6839c87b4da0e8274ab6c0948e688c26447c1547',
                        'ce90a8b0f85bbcaf62c0cebc8f8cb20bc8822007')
@@ -43,6 +44,8 @@ REVIEWED_SNAPSHOT_CUSTOMS = frozenset((SAME_SNAPSHOT_MENUS[1],
 REVIEWED_SNAPSHOT_PACKAGE_VERSIONS = {
     (SAME_SNAPSHOT_MENUS[0], '59c63d5e7214251cfadf60be302add820e0be9ae'): '20261203-r2',
     (RUN_48458546000_LUCI, RUN_48458546000_CUSTOM): '20261210-r3',
+    # Same HomeProxy menu blob (9892a9b…) and identical source recipes.
+    (RUN_48458546000_LUCI, CURRENT_REVIEWED_CUSTOM): '20261210-r3',
 }
 BASELINES = {
     STABLE_LUCI: ('services-menu-contract.json',
@@ -421,13 +424,19 @@ class MenuOrderTests(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 self.assert_contract(self.overlay, changed)
             row, = record['custom_sources']
+            current = dict(row, sha=CURRENT_REVIEWED_CUSTOM)
+            self.assertEqual(installed_source(root, dict(record, custom_sources=[current])), baseline)
             for customs in ([], [row, row], [dict(row, sha=SAME_SNAPSHOT_MENUS[1])],
-                            [dict(row, sha=RUN_48458546000_CUSTOM[:7])]):
+                            [dict(row, sha=RUN_48458546000_CUSTOM[:7])],
+                            [dict(current, sha=current['sha'][:7])],
+                            [dict(current, url='https://github.com/immortalwrt/packages.git')], [row, current]):
                 with self.subTest(customs=customs), self.assertRaisesRegex(AssertionError, 'Unreviewed HomeProxy menu source'):
                     installed_source(root, dict(record, custom_sources=customs))
             db.write_text(base + 'P:luci-app-homeproxy\nV:20261210-r2\n\n')
             with self.assertRaisesRegex(AssertionError, 'installed HomeProxy version'):
                 installed_source(root, record)
+            with self.assertRaisesRegex(AssertionError, 'installed HomeProxy version'):
+                installed_source(root, dict(record, custom_sources=[current]))
 
     def test_stable_and_snapshot_contracts_keep_all_source_checks(self):
         stable = source_menus(STABLE_LUCI)

@@ -28,7 +28,8 @@ class CustomScopeTests(unittest.TestCase):
         cases = (
             ('unsupported', 'VERSION_NUMBER:=26.01.0-rc1\n', ''),
             ('malformed', 'VERSION_NUMBER:=SNAPSHOTgarbage\n', ''),
-            ('override', 'VERSION_NUMBER:=25.12.2\n', 'CONFIG_VERSION_NUMBER="26.01.0"\n'),
+            ('stable', None, ''),
+            ('override', 'VERSION_NUMBER:=SNAPSHOT\n', 'CONFIG_VERSION_NUMBER="26.01.0"\n'),
             ('assembly', 'VERSION_NUMBER:=SNAPSHOT\n', ''),
             ('opkg', 'VERSION_NUMBER:=SNAPSHOT\n', 'CONFIG_USE_APK=n\n'),
         )
@@ -61,7 +62,12 @@ class CustomScopeTests(unittest.TestCase):
                         if label == 'assembly':
                             package = root / 'package/Makefile'
                             package.write_text(package.read_text().replace('$(curdir)/install:', 'changed/install:', 1))
-                    (root / 'include/version.mk').write_text(version)
+                    if label == 'stable':
+                        source = ROOT / 'tests/fixtures/stable-apk-source'
+                        for name in ('package/Makefile', 'include/rootfs.mk', 'include/image.mk', 'include/version.mk'):
+                            (root / name).write_bytes((source / name).read_bytes())
+                    else:
+                        (root / 'include/version.mk').write_text(version)
                     (root / '.config').write_text(override)
                     (root / 'scripts/projectsmirrors.json').write_text(
                         'https://mirror.cn/source\nhttps://keep.example/source\n')
@@ -81,7 +87,7 @@ class CustomScopeTests(unittest.TestCase):
                                      'custom must reject before changing any fixture file/directory')
                     self.assertIn({'assembly': 'Unsupported upstream assembly boundary',
                                    'opkg': 'require APK and aarch64_cortex-a53'}.get(
-                                       label, 'require numeric ImmortalWrt stable'), result.stderr)
+                                       label, 'require reviewed ImmortalWrt Snapshot'), result.stderr)
 
     def test_homewrk_guard_failure_stops_all_downstream_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -115,9 +121,9 @@ python3() {
             (root / 'package').mkdir()
             (root / 'include').mkdir()
             (root / 'include/version.mk').write_bytes(
-                (ROOT / 'tests/fixtures/stable-apk-source/include/version.mk').read_bytes())
+                (ROOT / 'tests/fixtures/snapshot-apk-current/include/version.mk').read_bytes())
             for name in ('package/Makefile', 'include/rootfs.mk', 'include/image.mk'):
-                (root / name).write_bytes((ROOT / 'tests/fixtures/stable-apk-source' / name).read_bytes())
+                (root / name).write_bytes((ROOT / 'tests/fixtures/snapshot-apk-current' / name).read_bytes())
             (root / 'tmp/info').mkdir(parents=True)
             (root / 'tmp/.packageinfo').write_text('old metadata')
             dts = root / 'target/linux/qualcommax/dts/ipq8174-homewrk.dts'

@@ -362,7 +362,9 @@ jobs:
       with: {path: ccarchive, key: '${{ steps.gh.outputs.cache-primary-key }}'}
     - name: Prune old compiler caches
       if: steps.cc_budget.outputs.save == 'true'
-      run: python3 scripts/cache_helper.py cleanup 'cc-v1-mx4200-arm64.' '${{ steps.gh.outputs.cache-primary-key }}'
+      env:
+        CACHE_BEFORE_IDS: ${{ steps.cc_budget.outputs.before-ids }}
+      run: python3 scripts/cache_helper.py cleanup 'cc-v1-mx4200-arm64.' '${{ steps.gh.outputs.cache-primary-key }}' "$CACHE_BEFORE_IDS"
     - name: Check toolchain cache budget
       id: tc_budget
       if: steps.tc_restore.outputs.hit != 'true' && steps.tc_repair.outputs.save == 'true'
@@ -373,7 +375,9 @@ jobs:
       with: {path: tcarchive, key: '${{ steps.inputs.outputs.key }}'}
     - name: Prune old toolchain caches
       if: steps.tc_budget.outputs.save == 'true'
-      run: python3 scripts/cache_helper.py cleanup 'tc-v1-mx4200-arm64-' '${{ steps.inputs.outputs.key }}'
+      env:
+        CACHE_BEFORE_IDS: ${{ steps.tc_budget.outputs.before-ids }}
+      run: python3 scripts/cache_helper.py cleanup 'tc-v1-mx4200-arm64-' '${{ steps.inputs.outputs.key }}' "$CACHE_BEFORE_IDS"
     - name: Check bootstrap cache budget
       id: tb_budget
       if: steps.tc_restore.outputs.hit != 'true' && steps.tb_restore.outputs.hit != 'true' && steps.tb_repair.outputs.save == 'true'
@@ -394,7 +398,8 @@ jobs:
       if: steps.tb_budget.outputs.save == 'true'
       env:
         BOOTSTRAP_KEY: ${{ steps.tb_inputs.outputs.key }}
-      run: python3 scripts/cache_helper.py cleanup 'tb-v1-mx4200-arm64-' "$BOOTSTRAP_KEY"
+        CACHE_BEFORE_IDS: ${{ steps.tb_budget.outputs.before-ids }}
+      run: python3 scripts/cache_helper.py cleanup 'tb-v1-mx4200-arm64-' "$BOOTSTRAP_KEY" "$CACHE_BEFORE_IDS"
     - name: Check download cache budget
       id: dl_budget
       if: steps.dl_changed.outputs.save == 'true'
@@ -405,7 +410,9 @@ jobs:
       with: {path: dlarchive, key: '${{ steps.dl.outputs.cache-primary-key }}'}
     - name: Prune old download caches
       if: steps.dl_budget.outputs.save == 'true'
-      run: python3 scripts/cache_helper.py cleanup 'dl-v1-mx4200-arm64.' '${{ steps.dl.outputs.cache-primary-key }}'
+      env:
+        CACHE_BEFORE_IDS: ${{ steps.dl_budget.outputs.before-ids }}
+      run: python3 scripts/cache_helper.py cleanup 'dl-v1-mx4200-arm64.' '${{ steps.dl.outputs.cache-primary-key }}' "$CACHE_BEFORE_IDS"
 
     - name: Collect build record
       id: record

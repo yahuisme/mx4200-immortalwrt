@@ -26,7 +26,7 @@ class ReadbackTests(unittest.TestCase):
                 patch.object(h.subprocess, 'run') as delete, \
                 patch.object(h.time, 'sleep') as sleep, \
                 contextlib.redirect_stdout(io.StringIO()) as log:
-            self.assertEqual(h.cleanup(TC, TC + 'new'), expected)
+            self.assertEqual(h.cleanup(TC, TC + 'new', '[2,3]'), expected)
         delete.assert_called_once_with(['gh', 'cache', 'delete', '2'], check=True)
         self.assertEqual(api.call_count, 1 + len(replies))
         self.assertEqual([c.args[0] for c in sleep.call_args_list], delays)
@@ -81,6 +81,12 @@ class ReadbackTests(unittest.TestCase):
                 if missing is not None:
                     self.assertIn('retention readback failed', log)
 
+    def test_post_delete_readback_requires_the_confirmed_new_id(self):
+        # The originally confirmed row is still present but no longer usable.
+        # A different positive row with the same key must not replace its proof.
+        after = [entry(1, TC + 'new', size=0), entry(4, TC + 'new'), entry(3, 'unrelated')]
+        self.assertIn('retention readback failed', self.replay([pages(after)], False, []))
+
     def test_hard_failure_after_inconsistent_read_stops_immediately(self):
         new = entry(1, TC + 'new')
         faults = {
@@ -101,7 +107,7 @@ class ReadbackTests(unittest.TestCase):
                 patch.object(h.subprocess, 'run') as delete, \
                 patch.object(h.time, 'sleep') as sleep, \
                 contextlib.redirect_stdout(io.StringIO()):
-            self.assertFalse(h.cleanup(TC, TC + 'new'))
+            self.assertFalse(h.cleanup(TC, TC + 'new', '[2,3]'))
         api.assert_called_once()
         delete.assert_not_called()
         sleep.assert_not_called()

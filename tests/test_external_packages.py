@@ -21,6 +21,9 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 CURRENT_APK = ROOT / 'tests/fixtures/snapshot-apk-current'
+STABLE_APK = ROOT / 'tests/fixtures/stable-apk-source'
+# Frozen recipe for direct Stable installer regression only.
+STABLE_RECIPE = '79630de54f5a8f8710eb384ad80ad2b79941d15e'
 SOURCE_PACKAGES = ('luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box-tiny',
                    'kmod-tun', 'kmod-inet-diag', 'kmod-nft-tproxy', 'ip-full')
 CPU_PACKAGES = ('luci-app-cpufreq', 'luci-i18n-cpufreq-zh-cn')
@@ -120,7 +123,7 @@ def local_repositories(module, directory):
 
 class ExternalPackageTests(unittest.TestCase):
     def copy_source(self, root):
-        shutil.copytree(ROOT / 'tests/fixtures/stable-apk-source', root, dirs_exist_ok=True)
+        shutil.copytree(CURRENT_APK, root, dirs_exist_ok=True)
 
     def tree(self, root):
         return {str(p.relative_to(root)): ('link', os.readlink(p)) if p.is_symlink()
@@ -128,7 +131,7 @@ class ExternalPackageTests(unittest.TestCase):
                 for p in root.rglob('*')}
 
     def test_bundled_stable_fixture_matches_recorded_native_bytes(self):
-        source = ROOT / 'tests/fixtures/stable-apk-source'
+        source = STABLE_APK
         record = json.loads((source / 'provenance.json').read_text())
         self.assertEqual(record['tag'], 'v25.12.2')
         self.assertEqual(record['commit'], '4fc16f2985a358bd43bb522e43f05395fcbd6ed5')
@@ -144,7 +147,7 @@ class ExternalPackageTests(unittest.TestCase):
     def test_duplicate_native_or_patched_boundary_rejected_without_writes(self):
         for prepared in (False, True):
             for relative, marker in (('include/rootfs.mk', 'apk = '),
-                                     ('package/Makefile', '\t$(call apk,$(TARGET_DIR)) add')):
+                                     ('package/Makefile', 'define apk_install_rootfs')):
                 with self.subTest(prepared=prepared, path=relative), tempfile.TemporaryDirectory() as tmp:
                     root = Path(tmp)
                     self.copy_source(root)
@@ -159,11 +162,11 @@ class ExternalPackageTests(unittest.TestCase):
                         helper().prepare(root)
                     self.assertEqual(before, self.tree(root))
 
-    def test_prepare_rejects_nonstable_or_malformed_version_without_any_writes(self):
+    def test_prepare_rejects_non_snapshot_or_malformed_version_without_any_writes(self):
         versions = ('SNAPSHOTgarbage', '25.12.2-rc1', '25.12.2beta1', 'v25.12.2', '25.12',
                     '25.12.2garbage', 'prefix25.12.2)', '$(unreviewed,25.12.2)')
         assignments = ['VERSION_NUMBER:=' + value + '\n' for value in versions]
-        assignments += ['# missing version assignment\n',
+        assignments += ['# missing version assignment\n', 'VERSION_NUMBER:=25.12.2\n',
                         'VERSION_NUMBER:=25.12.2\nVERSION_NUMBER:=26.01.0\n',
                         'VERSION_NUMBER:=25.12.2\nVERSION_NUMBER+=suffix\n',
                         'VERSION_NUMBER:=$(if $(VERSION_NUMBER),$(VERSION_NUMBER),26.01.0)\n']
@@ -174,42 +177,39 @@ class ExternalPackageTests(unittest.TestCase):
                 (root / 'include/version.mk').write_text(version)
                 (root / '.external-packages.mk').write_text('existing inputs\n')
                 before = self.tree(root)
-                with self.assertRaisesRegex(ValueError, 'require numeric ImmortalWrt stable'):
+                with self.assertRaisesRegex(ValueError, 'require reviewed ImmortalWrt Snapshot'):
                     helper().prepare(root)
                 self.assertEqual(before, self.tree(root))
 
     def test_version_override_is_checked_before_prepare_writes(self):
         configs = ['CONFIG_VERSION_NUMBER=' + value + '\n' for value in
-                   ('"26.01.0"', '"SNAPSHOT"', '"25.12.2-rc1"', '25.12.2', '"25.12.3"')]
+                   ('"26.01.0"', '"25.12.2"', '"25.12.2-rc1"', '25.12.2', '"25.12.3"')]
         configs += ['CONFIG_VERSION_NUMBER=""\nCONFIG_VERSION_NUMBER=""\n']
         for config in configs:
             with self.subTest(config=config), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 self.copy_source(root)
-                (root / 'include/version.mk').write_text('VERSION_NUMBER:=25.12.2\n')
+                (root / 'include/version.mk').write_text('VERSION_NUMBER:=SNAPSHOT\n')
                 (root / '.config').write_text(config)
                 before = self.tree(root)
                 with self.assertRaisesRegex(ValueError, 'without version override'):
                     helper().prepare(root)
                 self.assertEqual(before, self.tree(root))
 
-    def test_supported_versions_prepare_idempotently_without_defconfig(self):
-        # Numeric future versions are compatibility probes, not claimed releases.
-        for number in ('25.12.2', '25.12.10', '26.01.0', '30.12.123'):
-            for version in ('VERSION_NUMBER:=' + number + '\n',
-                            'VERSION_NUMBER:=$(call qstrip,$(CONFIG_VERSION_NUMBER))\n'
-                            'VERSION_NUMBER:=$(if $(VERSION_NUMBER),$(VERSION_NUMBER),' + number + ')\n'):
-                for override in ('', 'CONFIG_VERSION_NUMBER=""\n',
-                                 'CONFIG_VERSION_NUMBER="' + number + '"\n'):
-                    with self.subTest(number=number, version=version, override=override), tempfile.TemporaryDirectory() as tmp:
-                        root = Path(tmp)
-                        self.copy_source(root)
-                        (root / 'include/version.mk').write_text(version)
-                        (root / '.config').write_text(override)
-                        helper().prepare(root)
-                        before = self.tree(root)
-                        helper().prepare(root)
-                        self.assertEqual(before, self.tree(root))
+    def test_supported_snapshot_templates_prepare_idempotently_without_defconfig(self):
+        for version in ('VERSION_NUMBER:=SNAPSHOT\n',
+                        'VERSION_NUMBER:=$(call qstrip,$(CONFIG_VERSION_NUMBER))\n'
+                        'VERSION_NUMBER:=$(if $(VERSION_NUMBER),$(VERSION_NUMBER),SNAPSHOT)\n'):
+            for override in ('', 'CONFIG_VERSION_NUMBER=""\n', 'CONFIG_VERSION_NUMBER="SNAPSHOT"\n'):
+                with self.subTest(version=version, override=override), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    self.copy_source(root)
+                    (root / 'include/version.mk').write_text(version)
+                    (root / '.config').write_text(override)
+                    helper().prepare(root)
+                    before = self.tree(root)
+                    helper().prepare(root)
+                    self.assertEqual(before, self.tree(root))
 
     def test_pristine_source_boundary_failure_cannot_leave_partial_preparation(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -230,8 +230,8 @@ class ExternalPackageTests(unittest.TestCase):
             ('include/rootfs.mk', '--keys-dir', '--changed-keys-dir'),
             ('include/rootfs.mk', '$(call mklibs,$(1))', '$(call changed_mklibs,$(1))'),
             ('package/Makefile', '$(curdir)/index: FORCE', 'define rootfs_cache_key\nendef\n$(curdir)/index: FORCE'),
-            ('package/Makefile', '"kernel=$(shell cat $(STAGING_DIR)/kernel.version)"', '"kernel=changed"'),
-            ('include/image.mk', '$(call apk,$(mkfs_cur_target_dir)) --no-scripts', '$(call changed_apk,$(mkfs_cur_target_dir)) --no-scripts'),
+            ('package/Makefile', 'kernel=$(subst -rc,_rc,$(shell cat $(STAGING_DIR)/kernel.version))', 'kernel=changed'),
+            ('include/image.mk', '$(call apk,$(mkfs_cur_target_dir),mx-external)', '$(call changed_apk,$(mkfs_cur_target_dir))'),
             ('include/image.mk', 'ROOTFS_ID/$(1) :=', 'UNREVIEWED_ROOTFS_ID/$(1) :='),
         )
         for name, old, new in mutations:
@@ -241,9 +241,11 @@ class ExternalPackageTests(unittest.TestCase):
                     self.copy_source(root)
                     helper().prepare(root)
                     path = root / name
-                    path.write_text(path.read_text().replace(old, new))
+                    original = path.read_text()
+                    self.assertIn(old, original)
+                    path.write_text(original.replace(old, new))
                     (root / '.config').write_text('CONFIG_USE_APK=y\nCONFIG_TARGET_ARCH_PACKAGES="aarch64_cortex-a53"\n')
-                    (root / '.external-packages').mkdir()
+                    (root / '.external-packages').mkdir(exist_ok=True)
                     (root / '.external-packages/provenance.json').write_text('existing evidence\n')
                     (root / 'sentinel-link').symlink_to('include/rootfs.mk')
                     before = self.tree(root)
@@ -267,7 +269,7 @@ class ExternalPackageTests(unittest.TestCase):
                 root = Path(tmp)
                 self.copy_source(root)
                 (root / '.config').write_text(config)
-                (root / '.external-packages').mkdir()
+                (root / '.external-packages').mkdir(exist_ok=True)
                 (root / '.external-packages/provenance.json').write_text('existing evidence\n')
                 before = self.tree(root)
                 with self.assertRaisesRegex(ValueError, 'require APK and aarch64_cortex-a53'):
@@ -276,26 +278,40 @@ class ExternalPackageTests(unittest.TestCase):
 
     def test_snapshot_rechecks_changed_version_without_any_writes(self):
         for version, config in (('SNAPSHOTgarbage', ''), ('25.12.2-rc1', ''),
-                                ('25.12.2', 'CONFIG_VERSION_NUMBER="26.01.0"\n')):
+                                ('25.12.2', ''), ('SNAPSHOT', 'CONFIG_VERSION_NUMBER="26.01.0"\n')):
             with self.subTest(version=version, config=config), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 self.copy_source(root)
                 helper().prepare(root)
                 (root / 'include/version.mk').write_text('VERSION_NUMBER:=' + version + '\n')
                 (root / '.config').write_text('CONFIG_USE_APK=y\nCONFIG_TARGET_ARCH_PACKAGES="aarch64_cortex-a53"\n' + config)
-                (root / '.external-packages').mkdir()
+                (root / '.external-packages').mkdir(exist_ok=True)
                 (root / '.external-packages/provenance.json').write_text('existing evidence\n')
                 before = self.tree(root)
-                with self.assertRaisesRegex(ValueError, 'require numeric ImmortalWrt stable'):
+                with self.assertRaisesRegex(ValueError, 'require reviewed ImmortalWrt Snapshot'):
                     helper().snapshot(root, root / 'must-not-execute-apk')
                 self.assertEqual(before, self.tree(root))
 
+    @staticmethod
+    def prepare_stable(root):
+        shutil.copytree(STABLE_APK, root, dirs_exist_ok=True)
+        # Write the historical script into the private fixture so its CLI in
+        # generated Make rules runs the same historical recipe, not today's.
+        script = root / 'historical_external.py'
+        script.write_bytes(subprocess.check_output(
+            ['git', '-C', str(ROOT), 'show', STABLE_RECIPE + ':scripts/external_packages.py']))
+        spec = importlib.util.spec_from_file_location('historical_external', script)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.prepare(root)
+        return module
+
     def test_real_assembly_hooks_cover_common_and_device_rootfs(self):
-        source = ROOT / 'tests/fixtures/stable-apk-source'
+        source = STABLE_APK
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            shutil.copytree(source, root, dirs_exist_ok=True)
-            helper().prepare(root)
+            module = self.prepare_stable(root)
             common = (root / 'package/Makefile').read_text()
             self.assertNotIn('rootfs_cache', common)
             self.assertIn('external_packages.py snapshot $(TOPDIR) $(STAGING_DIR_HOST)/bin/apk\n\t$(call apk,$(TARGET_DIR)) add', common)
@@ -314,7 +330,7 @@ class ExternalPackageTests(unittest.TestCase):
             self.assertEqual(devices.replace(gate, '', 1), (source / 'include/image.mk').read_text())
             self.assertNotIn('file://', (root / 'files/etc/apk/repositories.d/customfeeds.list').read_text())
             before = self.tree(root)
-            helper().prepare(root)
+            module.prepare(root)
             self.assertEqual(before, self.tree(root))
 
     def test_snapshot_preflight_prepare_are_read_only_and_idempotent_respectively(self):
@@ -361,7 +377,7 @@ class ExternalPackageTests(unittest.TestCase):
 
     def test_snapshot_requires_applied_assembly_before_refresh(self):
         module = helper()
-        for source in (fixture(self, 'MX_APK_SOURCE_FIXTURE'), ROOT / 'tests/fixtures/stable-apk-source'):
+        for source in (fixture(self, 'MX_APK_SOURCE_FIXTURE'), CURRENT_APK):
             with self.subTest(source=source.name), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 initialize(root, source)
@@ -382,7 +398,7 @@ class ExternalPackageTests(unittest.TestCase):
 
     def test_snapshot_validates_generated_make_fragment_before_refresh(self):
         module = helper()
-        for source in (fixture(self, 'MX_APK_SOURCE_FIXTURE'), ROOT / 'tests/fixtures/stable-apk-source'):
+        for source in (fixture(self, 'MX_APK_SOURCE_FIXTURE'), CURRENT_APK):
             for fault in ('valid', 'empty', 'missing', 'different-bytes', 'symlink'):
                 with self.subTest(source=source.name, fault=fault), tempfile.TemporaryDirectory() as tmp:
                     root = Path(tmp)
@@ -718,10 +734,9 @@ class ExternalPackageTests(unittest.TestCase):
     def test_native_stable_device_rule_verifies_the_final_root(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            self.copy_source(root)
-            helper().prepare(root)
+            module = self.prepare_stable(root)
             image = (root / 'include/image.mk').read_text().replace(
-                '/cache-scripts/external_packages.py', str(ROOT / 'scripts/external_packages.py'))
+                '/cache-scripts/external_packages.py', module.__file__)
             # Use native profile -> package hash -> target stem -> root path.
             mkfs = image[image.index('target_params = '):image.index('\nKDIR=')]
             device = image[image.index('mkfs_packages = '):image.index('\n$(KDIR)/root.%:')]
@@ -729,7 +744,6 @@ class ExternalPackageTests(unittest.TestCase):
             apps = 'luci-app-advanced-reboot luci-i18n-advanced-reboot-zh-cn'
             menu = 'usr/share/luci/menu.d/luci-app-advanced-reboot.json'
             common = root / 'root.orig-test'
-            module = helper()
             packages = [dict(name=pkg, version='1', repository=tag)
                         for tag, repo in module.REPOSITORIES.items() for pkg in repo['packages']]
             base_db = ''.join(f'P:{pkg}\nV:1\n\n' for pkg in (
@@ -776,7 +790,7 @@ class ExternalPackageTests(unittest.TestCase):
                            '  *) exit 2;;\nesac\n')
             apk.chmod(0o755)
             native_rootfs = (root / 'include/rootfs.mk').read_text().replace(
-                '/cache-scripts/external_packages.py', str(ROOT / 'scripts/external_packages.py'))
+                '/cache-scripts/external_packages.py', module.__file__)
             start = native_rootfs.index('define prepare_rootfs\n')
             end = native_rootfs.index('\nendef', start)
             postinstall = native_rootfs.index('\t@( \\\n', start)
@@ -856,8 +870,7 @@ class ExternalPackageTests(unittest.TestCase):
         """Execute native add lines with a harmless APK boundary, no compilation."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            self.copy_source(root)
-            helper().prepare(root)
+            module = self.prepare_stable(root)
             text = (root / 'package/Makefile').read_text()
             start = text.index('\tpython3 /cache-scripts/external_packages.py snapshot')
             end = text.index('\n', text.index('"kernel=$(shell cat $(STAGING_DIR)/kernel.version)"', start))
@@ -883,7 +896,7 @@ class ExternalPackageTests(unittest.TestCase):
                 if not fail:
                     args = (root / 'args').read_text().splitlines()
                     self.assertIn('native-package', args)
-                    for name in helper().REPOSITORIES['eamonxg']['packages']:
+                    for name in module.REPOSITORIES['eamonxg']['packages']:
                         self.assertIn(name + '@eamonxg', args)
                     for name in ('base-files', 'libc', 'kernel'):
                         self.assertIn(name + '=native-version', args)

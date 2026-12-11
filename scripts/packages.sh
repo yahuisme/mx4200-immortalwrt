@@ -16,10 +16,10 @@ for name in "${recipes[@]}"; do
     test -s "$stage/packages/$name/Makefile" || { echo "ERROR: missing $name/Makefile" >&2; exit 1; }
 done
 # Remove the official sing-box link and the former custom directory as well.
+if [ -d package/feeds ]; then
+    find package/feeds -type l \( -name sing-box -o -name luci-app-homeproxy -o -name sing-box-tiny \) -delete
+fi
 for name in sing-box "${recipes[@]}"; do
-    if [ -d package/feeds ]; then
-        find package/feeds -type l -name "$name" -delete
-    fi
     rm -rf -- "package/$name"
 done
 for name in "${recipes[@]}"; do

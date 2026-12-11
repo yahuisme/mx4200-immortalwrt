@@ -119,7 +119,7 @@ class BootstrapWorkflowTests(unittest.TestCase):
                                                  GITHUB_OUTPUT=str(output), BOOTSTRAP_KEY='tb-v1-mx4200-arm64-new'),
                                         text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(output.read_text(), 'save=' + str(size == 100).lower() + '\n')
+                self.assertEqual(output.read_text(), ('before-ids=[]\n' if size == 100 else '') + 'save=' + str(size == 100).lower() + '\n')
                 self.assertEqual(bool(json.loads(state.read_text())['calls']), size == 100)
 
     def test_bootstrap_save_is_confirmed_before_next_tier(self):

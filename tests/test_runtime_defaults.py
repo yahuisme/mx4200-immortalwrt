@@ -32,7 +32,9 @@ class DefaultsFixture:
         defaults.mkdir()
         self.script = defaults / script
         helper = '/lib/functions/mx4200-defaults.sh'
-        (root / 'defaults-helper').write_text((FILES / helper[1:]).read_text().replace('/etc/', str(root / 'etc') + '/'))
+        (root / 'defaults-helper').write_text((FILES / helper[1:]).read_text()
+                                             .replace('/etc/', str(root / 'etc') + '/')
+                                             .replace('/tmp/.uci', str(self.delta)))
         text = (FILES / 'etc/uci-defaults' / script).read_text()
         for name in (helper, '/sysupgrade.tgz', '/tmp/sysupgrade.tar', '/tmp/sysinfo/board_name', '/tmp/sysinfo/model'):
             target = root / (name[1:] if name != helper else 'defaults-helper')
@@ -77,7 +79,8 @@ config wifi-iface 'default_radio{i}'
     def snapshot(self):
         return {p.name: p.read_bytes() for p in self.cfg.iterdir() if p.is_file()}
 
-    def boot(self, fail='', fail_commit='', fail_publish='', corrupt_commit='', fail_restore=''):
+    def boot(self, fail='', fail_commit='', fail_publish='', corrupt_commit='', fail_restore='',
+             short_system_commit=False, late_delta=False, fail_consume=''):
         # Wrapper intercepts only injected operations. Explicit -t/-c keeps
         # even native commit confined; no host changes or service calls.
         boundary = '''
@@ -87,13 +90,39 @@ uci() {
         *" commit $FAIL_COMMIT "*) [ -z "$FAIL_COMMIT" ] || return 73 ;;
     esac
     printf '%s\\n' "$*" >> "$LOG"
-    "$NATIVE_UCI" -c "$CONFIG_DIR" -C '' -t "$DELTA_DIR" "$@" || return $?
+    case " $* " in
+        *' -t '*)
+            # The host binary's compiled-in delta path is not our private
+            # shared dir; emulate the target's default read-path precedence.
+            "$NATIVE_UCI" -c "$CONFIG_DIR" -C '' -p "$DELTA_DIR" "$@" || return $? ;;
+        *) "$NATIVE_UCI" -c "$CONFIG_DIR" -C '' -t "$DELTA_DIR" "$@" || return $? ;;
+    esac
+    if [ "$SHORT_SYSTEM" = True ]; then
+        case "$*" in
+            '-q commit system') target="$CONFIG_DIR/system" ;;
+            *'/next '*" commit system") target="$mx_stage/next/system" ;;
+            *) target= ;;
+        esac
+        if [ -n "$target" ]; then
+            printf '%s\\n' 'config system' " option hostname 'ImmortalWrt'" > "$target"
+            echo 'injected short system commit' >> "$LOG"
+        fi
+    fi
     case " $* " in
         *" commit $CORRUPT_COMMIT "*)
             [ -z "$CORRUPT_COMMIT" ] || printf '%s\\n' "config wifi-device 'radio0'" > "$CONFIG_DIR"/.mx4200-*/next/"$CORRUPT_COMMIT" ;;
     esac
 }
 mv() {
+    if [ "$2" = "$DELTA_DIR/$FAIL_CONSUME" ]; then
+        echo 'injected delta move failure' >&2
+        return 76
+    fi
+    case "$2" in
+        */next/wireless) if [ "$LATE_DELTA" = True ]; then
+            "$NATIVE_UCI" -c "$CONFIG_DIR" -C '' -t "$DELTA_DIR" set wireless.default_radio0.ssid=Later
+        fi ;;
+    esac
     case "$2" in
         */next/*) [ "${2##*/}" != "$FAIL_PUBLISH" ] || return 74 ;;
         *".mx4200-"*"/$FAIL_RESTORE") [ -z "$FAIL_RESTORE" ] || return 75 ;;
@@ -106,7 +135,9 @@ sync() { :; }
                               cwd=self.root, env=dict(os.environ, NATIVE_UCI=str(UCI), CONFIG_DIR=str(self.cfg),
                                                       DELTA_DIR=str(self.delta), LOG=str(self.root / 'calls'),
                                                       FAIL=fail, FAIL_COMMIT=fail_commit, FAIL_PUBLISH=fail_publish,
-                                                      CORRUPT_COMMIT=corrupt_commit, FAIL_RESTORE=fail_restore),
+                                                      CORRUPT_COMMIT=corrupt_commit, FAIL_RESTORE=fail_restore,
+                                                      SHORT_SYSTEM=str(short_system_commit), LATE_DELTA=str(late_delta),
+                                                      FAIL_CONSUME=fail_consume),
                               capture_output=True, text=True, check=True)
 
 
@@ -229,6 +260,31 @@ class RuntimeDefaultsTests(unittest.TestCase):
                 self.assertEqual(fixture.snapshot(), previous)
                 self.assertFalse(list(fixture.cfg.glob('.mx4200-*')))
                 self.assertEqual(fixture.uci('changes'), '')
+
+    def test_prior_native_deltas_survive_failure_and_are_not_replayed_on_success(self):
+        for opts in ({}, {'short_system_commit': True}, {'fail_commit': 'system'},
+                     {'fail_publish': 'wireless'}, {'late_delta': True}, {'fail_consume': 'wireless'},
+                     {'fail_publish': 'wireless', 'late_delta': True}):
+            with self.subTest(opts=opts), tempfile.TemporaryDirectory() as tmp:
+                fixture = DefaultsFixture(Path(tmp), '99-mx4200-defaults')
+                fixture.uci('add_list', 'system.@system[0].extra=earlier-system')
+                fixture.uci('add_list', 'wireless.default_radio0.extra=earlier-wireless')
+                failed = bool(opts.keys() - {'late_delta'})
+                expected_ssid = 'Later' if opts.get('late_delta') else 'MX4200'
+                result = fixture.boot(**opts)
+                if opts.get('short_system_commit'):
+                    self.assertIn('injected short system commit', (fixture.root / 'calls').read_text())
+                    self.assertIn('committed system differs', result.stderr)
+                if opts.get('fail_consume'):
+                    self.assertIn('injected delta move failure', result.stderr)
+                self.assertEqual(fixture.script.exists(), failed)
+                for name, key in (('system', 'system.@system[0]'), ('wireless', 'wireless.default_radio0')):
+                    self.assertEqual(fixture.uci('get', key + '.extra'), 'earlier-' + name)
+                self.assertEqual(fixture.uci('changes'), '')
+                self.assertEqual(fixture.uci('get', 'system.@system[0].hostname'),
+                                 'ImmortalWrt' if failed else 'MX4200v2')
+                self.assertEqual(fixture.uci('get', 'wireless.radio0.channel'), '36' if failed else '48')
+                self.assertEqual(fixture.uci('get', 'wireless.default_radio0.ssid'), expected_ssid)
 
     def test_missing_or_drifted_radios_apply_independent_defaults_without_retry(self):
         variants: tuple[dict[str, Any], ...] = (dict(missing=1), dict(bands=('5g', '5g', '2g')), dict(extra=True),

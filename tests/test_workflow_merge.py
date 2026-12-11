@@ -37,6 +37,7 @@ python3() {
     [ "$#" = 5 ] && [ "$1" = scripts/cache_helper.py ] && [ "$2" = admit ] &&
     [ "$3" = cc-v1-mx4200-arm64. ] && [ "$4" = ccarchive/ccache.tar.gz ] &&
     [ "$5" = cc-v1-mx4200-arm64.new ] || return 1
+    if [ "$ADMIT" = true ]; then printf 'before-ids=[7]\n' >> "$GITHUB_OUTPUT" || return 1; fi
     printf 'save=%s\n' "$ADMIT" >> "$GITHUB_OUTPUT"
 }
 '''
@@ -134,4 +135,5 @@ class WorkflowMergeTests(unittest.TestCase):
                         self.assertEqual((base/'calls').read_text().splitlines(), expected if not fail else expected[:expected.index(fail)+1])
                         self.assertEqual((base/'output').exists(), not fail)
                         if not fail:
-                            self.assertEqual((base/'output').read_text(), f'save={admit}\n')
+                            proof = 'before-ids=[7]\n' if admit == 'true' else ''
+                            self.assertEqual((base/'output').read_text(), proof + f'save={admit}\n')
