@@ -27,6 +27,7 @@ class CustomScopeTests(unittest.TestCase):
         # Execute the production customizer with only the container path relocated.
         cases = (
             ('unsupported', 'VERSION_NUMBER:=26.01.0-rc1\n', ''),
+            ('reassigned', 'VERSION_NUMBER:=SNAPSHOT\noverride VERSION_NUMBER:=25.12.2\n', ''),
             ('malformed', 'VERSION_NUMBER:=SNAPSHOTgarbage\n', ''),
             ('stable', None, ''),
             ('override', 'VERSION_NUMBER:=SNAPSHOT\n', 'CONFIG_VERSION_NUMBER="26.01.0"\n'),

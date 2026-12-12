@@ -305,6 +305,16 @@ class HomewrkDtsTests(unittest.TestCase):
             prefix = 'swport'
             for source in (prepared, prepared.replace(GUARD, '', 1)):
                 wan = f'&{prefix}2 {{\n'
+                for prop in ('mac-address', 'local-mac-address', 'address'):
+                    with self.subTest(guarded=GUARD in source, prop=prop):
+                        direct = f'{prop} = [02 00 00 00 00 01];'
+                        path.write_text(source.replace(wan, wan + f'\t/* {direct} */\n', 1))
+                        prepare(tmp)
+                        changed = source.replace(wan, wan + f'\t{direct}\n', 1)
+                        path.write_text(changed)
+                        with self.assertRaisesRegex(ValueError, 'Ethernet MAC mapping changed'):
+                            prepare(tmp)
+                        self.assertEqual(path.read_text(), changed)
                 disabled = source.replace(wan, wan + '\tstatus = "disabled";\n', 1)
                 wrong_phy = source.replace(wan, wan + '\tphy-handle = <&qca8075_2>;\n', 1)
                 nand = 'nand@0 { partitions { /delete-node/ partition-devinfo; }; };'

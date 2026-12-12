@@ -27,7 +27,7 @@ class BootstrapBudgetTests(unittest.TestCase):
     env: dict
     log: str
 
-    def cleanup(self, key=TB + 'new', prefix=TB, before='[]'):
+    def cleanup(self, key=TB + 'new', prefix=TB, before='[1]'):
         with patch.dict(os.environ, self.env), patch.object(h.time, 'sleep'):
             return h.cleanup(prefix, key, before)
 

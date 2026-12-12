@@ -167,6 +167,8 @@ class ExternalPackageTests(unittest.TestCase):
                     '25.12.2garbage', 'prefix25.12.2)', '$(unreviewed,25.12.2)')
         assignments = ['VERSION_NUMBER:=' + value + '\n' for value in versions]
         assignments += ['# missing version assignment\n', 'VERSION_NUMBER:=25.12.2\n',
+                        'VERSION_NUMBER:=SNAPSHOT\n VERSION_NUMBER:=25.12.2\n',
+                        'VERSION_NUMBER:=SNAPSHOT\nexport override VERSION_NUMBER::=25.12.2\n',
                         'VERSION_NUMBER:=25.12.2\nVERSION_NUMBER:=26.01.0\n',
                         'VERSION_NUMBER:=25.12.2\nVERSION_NUMBER+=suffix\n',
                         'VERSION_NUMBER:=$(if $(VERSION_NUMBER),$(VERSION_NUMBER),26.01.0)\n']
@@ -278,6 +280,7 @@ class ExternalPackageTests(unittest.TestCase):
 
     def test_snapshot_rechecks_changed_version_without_any_writes(self):
         for version, config in (('SNAPSHOTgarbage', ''), ('25.12.2-rc1', ''),
+                                ('SNAPSHOT\n override VERSION_NUMBER:=25.12.2', ''),
                                 ('25.12.2', ''), ('SNAPSHOT', 'CONFIG_VERSION_NUMBER="26.01.0"\n')):
             with self.subTest(version=version, config=config), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -298,8 +301,15 @@ class ExternalPackageTests(unittest.TestCase):
         # Write the historical script into the private fixture so its CLI in
         # generated Make rules runs the same historical recipe, not today's.
         script = root / 'historical_external.py'
-        script.write_bytes(subprocess.check_output(
-            ['git', '-C', str(ROOT), 'show', STABLE_RECIPE + ':scripts/external_packages.py']))
+        git = ['git', '-C', str(ROOT)]
+        try:
+            script.write_bytes(subprocess.check_output(
+                [*git, 'show', STABLE_RECIPE + ':scripts/external_packages.py'], stderr=subprocess.PIPE))
+        except subprocess.CalledProcessError:
+            if (subprocess.check_output([*git, 'rev-parse', '--is-shallow-repository']).strip() == b'true'
+                    and subprocess.run([*git, 'cat-file', '-e', STABLE_RECIPE]).returncode):
+                raise unittest.SkipTest('Historical Stable replay requires full Git history') from None
+            raise
         spec = importlib.util.spec_from_file_location('historical_external', script)
         assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)

@@ -49,7 +49,8 @@ def put(root, name, text):
 def require_snapshot(root, config):
     """Recognize the official Snapshot templates; stable USB is independent."""
     text = (root / 'include/version.mk').read_text()
-    assignments = re.findall(r'^VERSION_NUMBER\s*[:+?]?=.*$', text, re.M)
+    assignments = re.findall(r'^[ \t]*(?:(?:override|export|unexport|private)[ \t]+)*'
+                             r'VERSION_NUMBER[ \t]*(?:[:+?!]?=|::=|:::=).*$', text, re.M)
     if assignments not in (
         ['VERSION_NUMBER:=SNAPSHOT'],
         ['VERSION_NUMBER:=$(call qstrip,$(CONFIG_VERSION_NUMBER))',
@@ -328,10 +329,7 @@ def installed_packages(root, *, strict=False):
     return installed
 
 
-def verify_advanced_reboot(root, device, installed=None):
-    root = Path(root)
-    if installed is None:
-        installed = installed_packages(root)
+def verify_advanced_reboot(root, device, installed):
     app = 'luci-app-advanced-reboot'
     packages = ADVANCED_REBOOT_PACKAGES
     if device == 'homewrk':

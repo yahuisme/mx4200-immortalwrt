@@ -319,6 +319,7 @@ class ToolchainArchiveTests(unittest.TestCase):
             ('build_dir/host/config.rpath', str(script), 'regular'),
             (good[0], '../../../scripts/config.rpath', 'regular'),
             (good[0], str(script), 'missing'),
+            (good[0], str(script), 'empty'),
             (good[0], str(script), 'nonexec'),
             (good[0], str(script), 'writable'),
             (good[0], str(script), 'symlink'),
@@ -327,7 +328,7 @@ class ToolchainArchiveTests(unittest.TestCase):
             with self.subTest(name=name, target=target, state=state):
                 script.unlink(missing_ok=True)
                 if state != 'missing':
-                    script.write_text('#!/bin/sh\nexit 0\n')
+                    script.write_text('' if state == 'empty' else '#!/bin/sh\nexit 0\n')
                     script.chmod({'nonexec': 0o644, 'writable': 0o777}.get(state, 0o755))
                 if state == 'symlink':
                     script.unlink()

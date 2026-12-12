@@ -116,6 +116,8 @@ def prepare(root):
                  if len(matches) == 1 and matches[0].groups() == (None, f'{prefix}{port}', '{') else None)
         status, phy = (['"okay"'], [f'<&qca8075_{port - 1}>']) if prefix == 'dp' else ([], [])
         if (block is None or '/delete-property/' in block[1] or
+                # Linux checks direct MAC properties before consulting NVMEM.
+                properties(block[1], r'(?:mac-address|local-mac-address|address)') or
                 properties(block[1], 'status') != status or properties(block[1], 'phy-handle') != phy or
                 properties(block[1], 'label') != [f'"{label}"'] or
                 properties(block[1], 'nvmem-cells') != [f'<&mac_address {offset}>'] or

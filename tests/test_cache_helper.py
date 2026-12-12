@@ -97,6 +97,12 @@ class HelperTests(unittest.TestCase):
     def deletes(self):
         return [c for c in self.snapshot()['calls'] if c[:2] == ['cache', 'delete']]
 
+    def test_linked_archive_is_not_an_upload_candidate(self):
+        self.archive.symlink_to(self.base / 'target')
+        self.assertFalse(self.admit(100))
+        self.assertIn('linked', self.log)
+        self.assertEqual(self.snapshot()['calls'], [])
+
     def test_ccache_three_gb_compressed_cap(self):
         from unittest.mock import patch
         from test_cache_key import load, SCRIPT
@@ -295,8 +301,13 @@ class HelperTests(unittest.TestCase):
                 entry(7, 'tc-v1-mx4200-arm64-other', ref='refs/heads/other'),
                 entry(8, 'dl-v1-mx4200-arm64.peer')]
 
-    def cleanup(self, key='tc-v1-mx4200-arm64-new', prefix=TC, before='[]'):
+    def cleanup(self, key='tc-v1-mx4200-arm64-new', prefix=TC, before='[2,3,4,5,6,7,8]'):
         return self.run_helper('cleanup', prefix, key, before)
+
+    def test_cleanup_preserves_generations_first_seen_after_admission(self):
+        self.reset([entry(1, TC + 'new'), entry(2, TC + 'old'), entry(3, TC + 'later')])
+        self.assertIn('cleanup verified', self.cleanup(before='[2]'))
+        self.assertEqual(self.deletes(), [['cache', 'delete', '2']])
 
     def test_delayed_save_visibility_rechecks_before_deleting(self):
         from unittest.mock import patch
