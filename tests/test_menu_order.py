@@ -46,6 +46,9 @@ REVIEWED_SNAPSHOT_PACKAGE_VERSIONS = {
     (RUN_48458546000_LUCI, RUN_48458546000_CUSTOM): '20261210-r3',
     # Same HomeProxy menu blob (9892a9b…) and identical source recipes.
     (RUN_48458546000_LUCI, CURRENT_REVIEWED_CUSTOM): '20261210-r3',
+    # Same menu blob, distinct package releases.
+    (RUN_48458546000_LUCI, 'c61ebb418faffb8b29e1b4c656bc54c0263257a8'): '20261213-r1',
+    (RUN_48458546000_LUCI, '73c967f7fcc11be49121891a97ae6f6a074a4212'): '20261213-r2',
 }
 BASELINES = {
     STABLE_LUCI: ('services-menu-contract.json',
