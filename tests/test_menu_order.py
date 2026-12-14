@@ -49,6 +49,7 @@ REVIEWED_SNAPSHOT_PACKAGE_VERSIONS = {
     # Same menu blob, distinct package releases.
     (RUN_48458546000_LUCI, 'c61ebb418faffb8b29e1b4c656bc54c0263257a8'): '20261213-r1',
     (RUN_48458546000_LUCI, '73c967f7fcc11be49121891a97ae6f6a074a4212'): '20261213-r2',
+    (RUN_48458546000_LUCI, '4a2053c6fcd8ba71e0b128d58dcc9fb4eda44cbf'): '20261214-r1',
 }
 BASELINES = {
     STABLE_LUCI: ('services-menu-contract.json',

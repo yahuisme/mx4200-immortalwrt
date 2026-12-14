@@ -592,14 +592,22 @@ class ExternalPackageTests(unittest.TestCase):
             common = root / 'root.orig-test'
             db = common / 'lib/apk/db/installed'
             db.parent.mkdir(parents=True)
-            (root / 'homewrk-db').write_text('P:base-files\nV:1\n\nP:kmod-tcp-bbr\nV:1\n')
-            db.write_text(''.join(f'P:{p}\nV:1\n\n' for p in ('luci-i18n-advanced-reboot-zh-cn', app)) +
+            common_packages = ('base-files', 'kmod-tcp-bbr', *NATIVE_PAYLOAD)
+            advanced_packages = ('luci-i18n-advanced-reboot-zh-cn', app)
+            (root / 'homewrk-db').write_text(''.join(
+                f'P:{package}\nV:1\n\n' for package in common_packages))
+            db.write_text(''.join(f'P:{p}\nV:1\n\n' for p in advanced_packages) +
                           (root / 'homewrk-db').read_text())
             for name in advanced:
                 path = common / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('native fixture\n')
             snapshot_payload(common)
+            for name, mode in NATIVE_PAYLOAD.values():
+                path = common / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('native fixture\n')
+                path.chmod(mode)
             for target in ('target-dir-test', 'ramboot'):
                 (root / 'args').unlink()
                 (root / 'events').unlink(missing_ok=True)
@@ -640,12 +648,14 @@ class ExternalPackageTests(unittest.TestCase):
             self.assertEqual({path.name for path in manifests.iterdir()},
                              {name + '.manifest' for name in ('linksys_homewrk', 'linksys_mx4200v1',
                                                               'linksys_mx4200v2', 'linksys_mx4300')})
+            def expected_manifest(packages):
+                return ''.join(f'{package} - 1\n' for package in sorted(packages)) + 'native-extra - 2.0~new-r1\n'
+
             self.assertEqual((manifests / 'linksys_homewrk.manifest').read_text(),
-                             'base-files - 1\nkmod-tcp-bbr - 1\nnative-extra - 2.0~new-r1\n')
+                             expected_manifest(common_packages))
             for board in ('linksys_mx4200v1', 'linksys_mx4200v2', 'linksys_mx4300'):
                 self.assertEqual((manifests / (board + '.manifest')).read_text(),
-                                 'base-files - 1\nkmod-tcp-bbr - 1\nluci-app-advanced-reboot - 1\n'
-                                 'luci-i18n-advanced-reboot-zh-cn - 1\nnative-extra - 2.0~new-r1\n')
+                                 expected_manifest(common_packages + advanced_packages))
             for node in ('device', 'ram', 'root.orig-test', 'files'):
                 self.assertFalse(list((root / node).rglob('*.manifest')))
             before = self.tree(manifests)
@@ -656,7 +666,9 @@ class ExternalPackageTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, result.stderr)
             self.assertIn('Missing BBR package: kmod-tcp-bbr', result.stderr)
             self.assertEqual(self.tree(manifests), before)
-            for name, diagnostic in ((DISTFEEDS, 'Invalid official APK repository file'),
+            for name, diagnostic in (*((name, 'Invalid standard firmware file')
+                                       for name, _ in NATIVE_PAYLOAD.values()),
+                                     (DISTFEEDS, 'Invalid official APK repository file'),
                                      (BBR_SYSCTL, 'Invalid BBR default file'),
                                      (BBR_AUTOLOAD, 'Invalid BBR autoload file'),
                                      ('etc/homeproxy/scripts/generate_client.uc', 'Invalid HomeProxy runtime file'),

@@ -364,6 +364,7 @@ def verify_device(root, source, *boards):
     installed = installed_packages(root, strict=True)
     verify_advanced_reboot(root, 'homewrk' if homewrk else 'other', installed)
     verify_snapshot_payload(root, installed)
+    verify_standard_payload(root, installed)
     manifest = ''.join(f'{name} - {version}\n' for name, version in sorted(installed.items()))
     destination = Path(source) / DEVICE_MANIFESTS
     destination.mkdir(exist_ok=True)
@@ -437,6 +438,18 @@ def verify_snapshot_payload(root, installed):
             raise ValueError('Missing official APK repository: ' + url)
 
 
+def verify_standard_payload(root, installed):
+    for package, name, required_mode in (
+        ('curl', 'usr/bin/curl', 0o555),
+        ('luci-base', 'www/cgi-bin/luci', 0o555),
+        ('luci-i18n-base-zh-cn', 'usr/lib/lua/luci/i18n/base.zh-cn.lmo', 0o444),
+        ('luci-mod-system', 'www/luci-static/resources/view/system/flash.js', 0o444),
+    ):
+        if not installed.get(package):
+            raise ValueError('Missing standard firmware package: ' + package)
+        require_payload(root, name, required_mode, 'standard firmware')
+
+
 def verify_root(root, provenance):
     root = Path(root)
     record = json.loads(Path(provenance).read_text())
@@ -468,17 +481,7 @@ def verify_root(root, provenance):
                  'usr/lib/lua/luci/i18n/cpufreq.zh-cn.lmo'):
         if not (root / name).is_file() or not (root / name).stat().st_size:
             raise ValueError('Missing CPU performance runtime file: ' + name)
-    # Native v25.12.2 payloads: keep the CLI and CGI readable/executable
-    # and the language catalog and LuCI upgrade view readable in each root.
-    for package, name, required_mode in (
-        ('curl', 'usr/bin/curl', 0o555),
-        ('luci-base', 'www/cgi-bin/luci', 0o555),
-        ('luci-i18n-base-zh-cn', 'usr/lib/lua/luci/i18n/base.zh-cn.lmo', 0o444),
-        ('luci-mod-system', 'www/luci-static/resources/view/system/flash.js', 0o444),
-    ):
-        if not installed.get(package):
-            raise ValueError('Missing standard firmware package: ' + package)
-        require_payload(root, name, required_mode, 'standard firmware')
+    verify_standard_payload(root, installed)
     for row in record['packages']:
         if installed.get(row['name']) != row['version']:
             raise ValueError('Missing or wrong official APK version: ' + row['name'])
