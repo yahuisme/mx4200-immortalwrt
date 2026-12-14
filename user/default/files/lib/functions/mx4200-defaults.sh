@@ -44,7 +44,14 @@ mx_defaults_stage() {
 }
 
 mx_uci() {
-    uci -q -c "$mx_stage/next" -C '' -t "$mx_stage/delta" "$@"
+    local actual
+    uci -q -c "$mx_stage/next" -C '' -t "$mx_stage/delta" "$@" || return 1
+    # A failed delta write can still report success. Check each requested
+    # value before the staged export becomes the reference for commit.
+    if [ "$1" = set ]; then
+        actual="$(mx_uci get "${2%%=*}")" || return 1
+        [ "$actual" = "${2#*=}" ] || return 1
+    fi
 }
 
 mx_defaults_same_delta() {

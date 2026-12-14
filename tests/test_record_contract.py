@@ -30,8 +30,9 @@ def external_provenance_fixture():
     return {
         'version': 1,
         'architecture': 'aarch64_cortex-a53',
-        'repositories': [dict(name=name, url=f'https://example.invalid/fixture/{name}',
-                              index_sha256='a' * 64, key_sha256='b' * 64)
+        'repositories': [dict(name=name, url='https://openwrt.eamonxg.fun/snapshots/apk',
+                              index_sha256='a' * 64,
+                              key_sha256='b1ca40fd0362f7975e67d328d20a06e5e33a83bfa397cd3dc66251c05bef9354')
                          for name in packages],
         'packages': [dict(name=name, version='1.0-fixture-r1',
                           arch='noarch',

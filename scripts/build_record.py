@@ -9,7 +9,6 @@ import re
 import shutil
 import subprocess
 import sys
-from urllib.parse import urlsplit
 
 try:
     from .build_profile import load
@@ -45,15 +44,10 @@ def validate_external(record):
             raise ValueError('Invalid SHA-256: ' + label)
 
     for row in rows('repositories', REPOSITORIES):
-        url = row.get('url')
-        if not isinstance(url, str) or any(char.isspace() for char in url):
-            raise ValueError('Invalid HTTPS repository URL: ' + row['name'])
-        parsed = urlsplit(url)
-        if (parsed.scheme != 'https' or not parsed.hostname
-                or parsed.username is not None or parsed.password is not None):
-            raise ValueError('Invalid HTTPS repository URL: ' + row['name'])
-        for field in ('index_sha256', 'key_sha256'):
-            sha256(row.get(field), row['name'] + '/' + field)
+        repo = REPOSITORIES[row['name']]
+        if row.get('url') != repo['url'] or row.get('key_sha256') != repo['key_sha256']:
+            raise ValueError('Unexpected external repository identity: ' + row['name'])
+        sha256(row.get('index_sha256'), row['name'] + '/index_sha256')
 
     expected = {name: tag for tag, repo in REPOSITORIES.items() for name in repo['packages']}
     for row in rows('packages', expected):

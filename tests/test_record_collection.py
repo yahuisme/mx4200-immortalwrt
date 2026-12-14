@@ -218,6 +218,7 @@ docker() { [ "$*" = 'stop DK' ]; }
                 ('url', ''), ('url', 'http://example.invalid/repository'),
                 ('url', 'https:///repository'), ('url', 'https://user:password@example.invalid/repo'),
                 ('index_sha256', 'a' * 63), ('index_sha256', 'g' * 64),
+                ('url', 'https://example.invalid/other'), ('key_sha256', 'a' * 64),
                 ('key_sha256', None), ('key_sha256', 'b' * 65)):
             faults[f'repository-{field}-{value}'] = lambda data, field=field, value=value: dict(
                 data, repositories=[dict(data['repositories'][0], **{field: value}), *data['repositories'][1:]])

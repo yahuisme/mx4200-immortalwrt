@@ -80,7 +80,7 @@ config wifi-iface 'default_radio{i}'
         return {p.name: p.read_bytes() for p in self.cfg.iterdir() if p.is_file()}
 
     def boot(self, fail='', fail_commit='', fail_publish='', corrupt_commit='', fail_restore='',
-             short_system_commit=False, late_delta=False, fail_consume=''):
+             short_system_commit=False, late_delta=False, fail_consume='', lose_delta=''):
         # Wrapper intercepts only injected operations. Explicit -t/-c keeps
         # even native commit confined; no host changes or service calls.
         boundary = '''
@@ -96,6 +96,11 @@ uci() {
             # shared dir; emulate the target's default read-path precedence.
             "$NATIVE_UCI" -c "$CONFIG_DIR" -C '' -p "$DELTA_DIR" "$@" || return $? ;;
         *) "$NATIVE_UCI" -c "$CONFIG_DIR" -C '' -t "$DELTA_DIR" "$@" || return $? ;;
+    esac
+    case " $* " in
+        *" set $LOSE_DELTA="*)
+            : > "$mx_stage/delta/${LOSE_DELTA%%.*}"
+            echo 'injected lost delta' >> "$LOG" ;;
     esac
     if [ "$SHORT_SYSTEM" = True ]; then
         case "$*" in
@@ -137,7 +142,7 @@ sync() { :; }
                                                       FAIL=fail, FAIL_COMMIT=fail_commit, FAIL_PUBLISH=fail_publish,
                                                       CORRUPT_COMMIT=corrupt_commit, FAIL_RESTORE=fail_restore,
                                                       SHORT_SYSTEM=str(short_system_commit), LATE_DELTA=str(late_delta),
-                                                      FAIL_CONSUME=fail_consume),
+                                                      FAIL_CONSUME=fail_consume, LOSE_DELTA=lose_delta),
                               capture_output=True, text=True, check=True)
 
 
@@ -260,6 +265,17 @@ class RuntimeDefaultsTests(unittest.TestCase):
                 self.assertEqual(fixture.snapshot(), previous)
                 self.assertFalse(list(fixture.cfg.glob('.mx4200-*')))
                 self.assertEqual(fixture.uci('changes'), '')
+
+    def test_successful_set_with_lost_delta_never_publishes(self):
+        for script, key in (('defaults', 'wireless.radio2.txpower'), ('aurora', 'aurora.theme.nav_type')):
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as tmp:
+                fixture = DefaultsFixture(Path(tmp), '99-mx4200-' + script)
+                previous = fixture.snapshot()
+                fixture.boot(lose_delta=key)
+                self.assertIn('injected lost delta', (fixture.root / 'calls').read_text())
+                self.assertTrue(fixture.script.exists())
+                self.assertEqual(fixture.snapshot(), previous)
+                self.assertFalse(list(fixture.cfg.glob('.mx4200-*')))
 
     def test_prior_native_deltas_survive_failure_and_are_not_replayed_on_success(self):
         for opts in ({}, {'short_system_commit': True}, {'fail_commit': 'system'},

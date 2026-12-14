@@ -187,17 +187,22 @@ class ToolchainArchiveTests(unittest.TestCase):
 
     def test_zstd_pack_and_ambiguous_restore(self):
         self.archive_entries()
-        self.assertIn('hit=true\n', self.cli().stdout)
         legacy = self.archive / 'toolchain.tar.gz'
         data = legacy.read_bytes()
+        self.assertIn('hit=true\n', self.cli().stdout)
+        legacy.write_bytes(data)
         packed = subprocess.run([sys.executable, str(SCRIPT.with_name('cache.py')),
                                  'toolchain', str(self.root), str(self.archive), 'matched'],
                                 text=True, capture_output=True)
         self.assertEqual(packed.returncode, 0, packed.stdout + packed.stderr)
         self.assertFalse(legacy.exists())
+        current = self.archive / 'toolchain.tar.zst'
+        packed = current.read_bytes()
         restored = self.cli()
         self.assertIn('hit=true\n', restored.stdout)
         self.assertIn('format=zstd', restored.stderr)
+        current.write_bytes(packed)
+        (self.archive / 'key').write_text('matched\n')
         legacy.write_bytes(data)
         rejected = self.cli()
         self.assertIn('state=rejected\n', rejected.stdout)
