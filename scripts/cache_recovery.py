@@ -56,6 +56,12 @@ def restore(kind, root, archive, expected, restored, outcome):
         if outcome == 'success' and restored and (not exact or restored == expected):
             if kind == 'toolchain':
                 candidate = toolchain.toolchain_archive.candidate(archive)
+            elif kind == 'ccache':
+                current = archive / 'ccache.tar.zst'
+                if current.exists() or current.is_symlink():
+                    if candidate.exists() or candidate.is_symlink():
+                        raise ValueError('ambiguous compiler cache archives')
+                    candidate = current
             if candidate is None:
                 raise FileNotFoundError('cache archive not present')
             if not stat.S_ISREG(candidate.lstat().st_mode):
@@ -69,8 +75,8 @@ def restore(kind, root, archive, expected, restored, outcome):
                     if not owner.restore(root, archive, expected):
                         raise FileNotFoundError('cache archive disappeared before restore')
             else:
-                subprocess.run(['tar', '--gzip', '-xf', str(candidate), '-C', str(root)],
-                               check=True)
+                codec = '--zstd' if candidate.suffix == '.zst' else '--gzip'
+                subprocess.run(['tar', codec, '-xf', str(candidate), '-C', str(root)], check=True)
             state = 'hit'
     except (ValueError, EOFError, tarfile.TarError, gzip.BadGzipFile, zlib.error) as exc:
         state = 'rejected'

@@ -36,6 +36,7 @@ class CachePublicationIntegrationTests(unittest.TestCase):
                 (manifests / 'linksys_homewrk.manifest').unlink()
             sha = subprocess.check_output(['git', '-C', str(base), 'rev-parse', '--verify', 'HEAD'], text=True)
             (base / 'build-record/source-sha.txt').write_text(sha)
+            profiles['git_commit'] = sha.strip()
             profiles['version_code'] = 'r123-' + sha.strip()[:10]
             (base / 'build-record/source-revision.txt').write_text(profiles['version_code'] + '\n')
             (output / 'profiles.json').write_text(json.dumps(profiles))
@@ -141,7 +142,7 @@ docker_exec() {
         mkdir -p "${5#/}"
         case "$3" in
             toolchain) truncate -s 100 "${5#/}/toolchain.tar.zst";;
-            ccache) truncate -s 100 "${5#/}/ccache.tar.gz";;
+            ccache) truncate -s 100 "${5#/}/ccache.tar.zst";;
             dl) truncate -s 100 "${5#/}/dl.tar.gz";;
             *) return 99;;
         esac

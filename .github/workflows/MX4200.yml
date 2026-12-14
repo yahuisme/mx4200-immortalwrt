@@ -280,7 +280,7 @@ jobs:
         [[ "$VERSION_CODE" =~ ^r([1-9][0-9]*)-([0-9a-f]+)$ ]]
         WRT_REV=${BASH_REMATCH[1]}
         REVISION_SUFFIX=${BASH_REMATCH[2]}
-        [[ "$(jq -er .version_number "$PROFILES")" = SNAPSHOT ]]
+
         [[ "$VERSION_CODE" = "$(cat build-record/source-revision.txt)" ]]
         SOURCE_REF="$(cat build-record/source-ref.txt)"
         [[ "$SOURCE_REF" = refs/heads/master ]]
@@ -289,6 +289,9 @@ jobs:
         [[ "$SOURCE_SHA" = "$REVISION_SUFFIX"* ]] || { echo '::error::Snapshot revision does not match source SHA'; exit 1; }
         CHECKOUT_SHA=$(docker_exec DK git -C "$DK_OPENWRT" rev-parse --verify HEAD)
         [[ "$SOURCE_SHA" = "$CHECKOUT_SHA" ]] || { echo '::error::Snapshot source SHA does not match checkout'; exit 1; }
+        jq -e --arg sha "$CHECKOUT_SHA" '.version_number == "SNAPSHOT" and .git_commit == $sha' "$PROFILES" >/dev/null || {
+          echo '::error::Snapshot profiles commit or version does not match checkout'; exit 1;
+        }
         python3 scripts/release_images.py stage openwrt_bin/targets firmware
         FIT=immortalwrt-qualcommax-ipq807x-linksys_homewrk-initramfs-uImage.itb
         official="$RUNNER_TEMP/official-homewrk"
@@ -355,7 +358,7 @@ jobs:
         fi
         sudo chown -R "$(id -u):$(id -g)" tcarchive ccarchive dlarchive
         # Retire confirmed rolling compiler generations before admitting toolchain.
-        python3 scripts/cache_helper.py admit 'cc-v1-mx4200-arm64.' ccarchive/ccache.tar.gz '${{ steps.gh.outputs.cache-primary-key }}'
+        python3 scripts/cache_helper.py admit 'cc-v1-mx4200-arm64.' ccarchive/ccache.tar.zst '${{ steps.gh.outputs.cache-primary-key }}'
     - name: Save compiler cache
       uses: actions/cache/save@v6
       if: steps.cc_budget.outputs.save == 'true'

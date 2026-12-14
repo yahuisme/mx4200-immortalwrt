@@ -78,7 +78,8 @@ class ReleaseTests(unittest.TestCase):
         (base/'build-record/source-sha.txt').write_text(sha + '\n')
         (base/'build-record/source-revision.txt').write_text(revision + '\n')
         (base/'fixture-official.json').write_text(json.dumps(official_record()))
-        data={'target':'qualcommax/ipq807x','version_number':'SNAPSHOT','version_code':revision, 'profiles': {}}
+        data={'target':'qualcommax/ipq807x','version_number':'SNAPSHOT','version_code':revision,
+              'git_commit':sha, 'profiles': {}}
         for device in ('mx4200v1','mx4200v2','mx4300','homewrk'):
             images = []
             for kind in ('factory','sysupgrade'):
@@ -206,12 +207,18 @@ docker_exec() { shift; "$@"; }
                 self.assertFalse((base/'firmware').exists())
 
     def test_snapshot_identity_failure_blocks_staging_and_release(self):
-        for fault in ('profile-version', 'source-ref', 'source-sha', 'other-commit', 'wrong-revision-suffix'):
+        for fault in ('profile-version', 'profile-commit', 'source-ref', 'source-sha', 'other-commit', 'wrong-revision-suffix'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 output, data = self.fixture(base)
                 if fault == 'profile-version':
                     data['version_number'] = '26.01.0'
+                    (output / 'profiles.json').write_text(json.dumps(data))
+                elif fault == 'profile-commit':
+                    fetched = self.fetch(base)
+                    self.assertEqual(fetched.returncode, 0, fetched.stderr)
+                    sha = data['git_commit']
+                    data['git_commit'] = sha[:-1] + ('1' if sha[-1] == '0' else '0')
                     (output / 'profiles.json').write_text(json.dumps(data))
                 elif fault == 'source-ref':
                     (base / 'build-record/source-ref.txt').write_text('refs/tags/v26.01.0\n')
@@ -232,12 +239,15 @@ docker_exec() { shift; "$@"; }
                     (output / 'profiles.json').write_text(json.dumps(data))
                 result = self.stage(base)
                 self.assertNotEqual(result.returncode, 0)
+                if fault == 'profile-commit':
+                    self.assertIn('Snapshot profiles commit', result.stdout)
                 if fault == 'other-commit':
                     self.assertIn('Snapshot source SHA does not match checkout', result.stdout)
                 if fault == 'wrong-revision-suffix':
                     self.assertIn('Snapshot revision does not match source SHA', result.stdout)
-                self.assertFalse((base/'official-download-calls').exists())
-                self.assertFalse(list((base / 'firmware').glob('*/version.txt')))
+                if fault != 'profile-commit':
+                    self.assertFalse((base/'official-download-calls').exists())
+                self.assertFalse((base / 'firmware').exists())
 
     def test_official_download_failure_leaves_no_frozen_image_or_record(self):
         with tempfile.TemporaryDirectory() as tmp:

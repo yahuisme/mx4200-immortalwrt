@@ -35,7 +35,7 @@ sudo() { [ "$1" = chown ] || return 1; record chown; }
 python3() {
     record admit || return 1
     [ "$#" = 5 ] && [ "$1" = scripts/cache_helper.py ] && [ "$2" = admit ] &&
-    [ "$3" = cc-v1-mx4200-arm64. ] && [ "$4" = ccarchive/ccache.tar.gz ] &&
+    [ "$3" = cc-v1-mx4200-arm64. ] && [ "$4" = ccarchive/ccache.tar.zst ] &&
     [ "$5" = cc-v1-mx4200-arm64.new ] || return 1
     if [ "$ADMIT" = true ]; then printf 'before-ids=[7]\n' >> "$GITHUB_OUTPUT" || return 1; fi
     printf 'save=%s\n' "$ADMIT" >> "$GITHUB_OUTPUT"
@@ -62,7 +62,7 @@ class WorkflowMergeTests(unittest.TestCase):
         for fail in ['', *expected, 'missing-config']:
             with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
-                for name in ('ccarchive/ccache.tar.gz', 'dlarchive/dl.tar.gz',
+                for name in ('ccarchive/ccache.tar.zst', 'dlarchive/dl.tar.gz',
                              'user/default/config.diff'):
                     p = base / name
                     p.parent.mkdir(parents=True, exist_ok=True)
@@ -96,7 +96,7 @@ class WorkflowMergeTests(unittest.TestCase):
 
     def test_cache_stub_rejects_wrong_admission_arguments(self):
         arguments = ['scripts/cache_helper.py', 'admit', 'cc-v1-mx4200-arm64.',
-                     'ccarchive/ccache.tar.gz', 'cc-v1-mx4200-arm64.new']
+                     'ccarchive/ccache.tar.zst', 'cc-v1-mx4200-arm64.new']
         cases = [('valid', arguments, '')]
         for index in range(len(arguments)):
             wrong = arguments.copy()
