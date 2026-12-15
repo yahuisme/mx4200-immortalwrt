@@ -41,7 +41,9 @@ REVIEWED_SNAPSHOT_CUSTOMS = frozenset((SAME_SNAPSHOT_MENUS[1],
                                       'ca873695338185df91d3b1a85dc520410ce1031f',
                                       'bb10845087ebd27928494a11fb161a8e786e9c51'))
 # Exact source pairs that also bind the installed HomeProxy package version.
+LUCI_5EE584A = '5ee584a3bab1e8766c1adc9e0aae260ee766584d'
 REVIEWED_SNAPSHOT_PACKAGE_VERSIONS = {
+    (LUCI_5EE584A, 'bd55c9e48d6cdcd374982ac7ce901cebe37edf22'): '20261215-r1',
     (SAME_SNAPSHOT_MENUS[0], '59c63d5e7214251cfadf60be302add820e0be9ae'): '20261203-r2',
     (RUN_48458546000_LUCI, RUN_48458546000_CUSTOM): '20261210-r3',
     # Same HomeProxy menu blob (9892a9b…) and identical source recipes.
@@ -76,6 +78,13 @@ def menu_files(directory):
 
 
 def source_menus(revision):
+    if revision == LUCI_5EE584A:
+        # Only this menu changed among the selected sources since run 48458546000.
+        source = source_menus(RUN_48458546000_LUCI)
+        system = (ROOT / 'tests/fixtures/luci-mod-system-5ee584a.json').read_bytes()
+        assert hashlib.sha256(system).hexdigest() == '768c49411d42aa86cd7f7684c5af65a92b426e2358e2d1a5e97a1fef05c5f6b4'
+        source['luci-mod-system.json'] = json.loads(system)
+        return source
     assert revision in BASELINES, f'Unreviewed LuCI revision: {revision!r}; refresh from exact source'
     filename, digest = BASELINES[revision]
     fixture = ROOT / 'tests/fixtures' / filename
@@ -119,7 +128,7 @@ def installed_source(root, record=None):
         proxy = [row for row in external.get('packages', []) if row.get('name') == 'luci-app-homeproxy']
         version = installed_packages(root).get('luci-app-homeproxy', '')
         if feeds or proxy:  # Historical build that embedded the official prebuilt APK.
-            assert (baseline != RUN_48458546000_LUCI and len(feeds) == 1
+            assert (baseline in (STABLE_LUCI, SNAPSHOT_LUCI) and len(feeds) == 1
                     and feeds[0].get('url') == OFFICIAL_PROXY_URL and len(proxy) == 1
                     and proxy[0].get('repository') == 'immortalwrt_luci'
                     and proxy[0].get('version') in OFFICIAL_PROXY_APKS
@@ -443,6 +452,26 @@ class MenuOrderTests(unittest.TestCase):
                 installed_source(root, record)
             with self.assertRaisesRegex(AssertionError, 'installed HomeProxy version'):
                 installed_source(root, dict(record, custom_sources=[current]))
+
+    def test_snapshot_without_password_policy_uses_native_system_menu(self):
+        record = {
+            'feeds': [dict(name='feed/luci', url='https://github.com/immortalwrt/luci.git',
+                           sha='5ee584a3bab1e8766c1adc9e0aae260ee766584d')],
+            'custom_sources': [dict(name='custom/yahuisme/packages', url='https://github.com/yahuisme/packages.git',
+                                    sha='bd55c9e48d6cdcd374982ac7ce901cebe37edf22')],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db = root / 'lib/apk/db/installed'
+            db.parent.mkdir(parents=True)
+            db.write_text('P:luci-base\nV:26.349.1~5ee584a\n\nP:luci-app-homeproxy\nV:20261215-r1\n\n')
+            self.source = installed_source(root, record)
+            self.assertNotIn('admin/system/admin/pwpolicy', self.source['luci-mod-system.json'])
+            self.assert_contract(self.overlay, self.source)
+            with self.assertRaises(AssertionError):
+                self.assert_contract(self.overlay, source_menus(RUN_48458546000_LUCI))
+            with self.assertRaisesRegex(AssertionError, 'Unreviewed HomeProxy'):
+                installed_source(root, dict(record, custom_sources=[]))
 
     def test_stable_and_snapshot_contracts_keep_all_source_checks(self):
         stable = source_menus(STABLE_LUCI)

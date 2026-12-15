@@ -191,19 +191,15 @@ def pack(root, cache, kind, expected):
         (cache / (kind + '.tar.gz')).unlink(missing_ok=True)
     archive.unlink(missing_ok=True)
     keyfile = cache / 'key'
-    paths = [root]
     if kind == 'toolchain':
         keyfile.unlink(missing_ok=True)
         paths = validate_artifacts(root)
         names = [str(p.relative_to(root)) for p in paths]
-        base = root
     else:
-        names, base = ['.'], root
+        names = ['.']
     try:
         subprocess.run(['tar', '--format=posix', '-I', compressor, '-cf', str(archive),
-                        '-C', str(base), *names], check=True)
-        if kind == 'toolchain':
-            toolchain_archive.validate_archive(archive, root)
+                        '-C', str(root), *names], check=True)
         size = archive.stat().st_size
         print(f'{kind}: measured compressed bytes={size}, cap={LIMITS[kind]}')
         if size > LIMITS[kind]:
@@ -211,6 +207,7 @@ def pack(root, cache, kind, expected):
             print(f'{kind}: archive exceeds per-entry cap ({size} > {LIMITS[kind]} bytes); skipping cache save')
             return
         if kind == 'toolchain':
+            toolchain_archive.validate_archive(archive, root)
             keyfile.write_text(expected + '\n')
     except Exception:
         archive.unlink(missing_ok=True)

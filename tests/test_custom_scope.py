@@ -155,7 +155,6 @@ python3() {
             boundary = '''
 bash() {
     case "$1" in
-        /cache-scripts/ttyd_compat.sh) [ "$2" = "$DK_OPENWRT" ] && printf 'ttyd\\n' >> "$LOG";;
         /cache-scripts/packages.sh) [ "$2" = "$DK_OPENWRT" ] && printf 'packages\\n' >> "$LOG";;
         /cache-scripts/settings.sh) printf 'settings\\n' >> "$LOG";;
         *) return 98;;
@@ -188,7 +187,7 @@ python3() {
                                     cwd=root, env=env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual((root / 'calls').read_text().splitlines(),
-                             ['preflight', 'homewrk', 'ttyd', 'ath11k', 'packages', 'prepare', 'settings'])
+                             ['preflight', 'homewrk', 'ath11k', 'packages', 'prepare', 'settings'])
             self.assertTrue((root / '.external-packages.mk').is_file())
             self.assertFalse((root / '.custom-revisions.tsv').exists())
             selector = r'qcom,(?:ath11k-)?calibration-variant\s*=\s*"[^"]+";'

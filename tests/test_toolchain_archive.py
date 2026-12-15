@@ -140,6 +140,14 @@ class ToolchainArchiveTests(unittest.TestCase):
         self.assertEqual(list(self.root.iterdir()), [])
         self.assertEqual(list(self.archive.iterdir()), [])
 
+    def test_oversized_pack_skips_archive_scan_and_discards_key(self):
+        self.archive_entries()
+        self.assertIn('hit=true\n', self.cli().stdout)
+        with patch.dict(cache.LIMITS, toolchain=1), patch.object(toolchain_archive, 'validate_archive') as scan:
+            cache.pack(self.root, self.archive, 'toolchain', 'matched')
+            scan.assert_not_called()
+        self.assertFalse(list(self.archive.iterdir()))
+
     def test_restore_reports_distinct_archive_phases(self):
         self.archive_entries()
         result = self.cli()
