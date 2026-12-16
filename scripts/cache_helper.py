@@ -22,9 +22,10 @@ except ImportError:
 
 PROFILE = load(Path(__file__).resolve().parents[1] / 'user/default')
 SLOTS = {PROFILE['cache_prefix'][kind]: limit for kind, limit in
-         [('tc', 2_000_000_000), ('cc', 3_000_000_000), ('dl', 3_300_000_000)]}
+         [('tc', 2_000_000_000), ('cc', 3_000_000_000), ('dl', 3_600_000_000)]}
 # Independent early bootstrap; keep the existing profile and cache keys intact.
 SLOTS['tb-v1-mx4200-arm64-'] = 1_000_000_000
+PREFIXES = sorted(SLOTS, key=len, reverse=True)
 BUDGET = 10_000_000_000
 HEADROOM = 64 * 1024 * 1024
 
@@ -66,8 +67,9 @@ def inv():
         total = page['total_count']
         for e in page['actions_caches']:
             if (type(e['id']) is not int or e['id'] <= 0 or type(e['size_in_bytes']) is not int
-                    or e['size_in_bytes'] < 0 or not isinstance(e['key'], str)
-                    or not isinstance(e['ref'], str) or e['id'] in seen):
+                    or e['size_in_bytes'] < 0 or e['id'] in seen
+                    or not isinstance(e['key'], str) or not e['key'].strip()
+                    or not isinstance(e['ref'], str) or not e['ref'].strip()):
                 raise ValueError('invalid or duplicate cache inventory entry')
             seen.add(e['id'])
             entries.append(e)
@@ -81,8 +83,7 @@ def owner(key):
     # never restore/save/prune them as standard generations.
     if any(key.startswith(prefix) for prefix in PROFILE.get('retired_cache_prefix', [])):
         return None
-    return next((p for p in sorted(SLOTS, key=len, reverse=True)
-                 if key.startswith(p)), None)
+    return next((p for p in PREFIXES if key.startswith(p)), None)
 
 
 def warn(message):
@@ -145,15 +146,15 @@ def cleanup(prefix, keep, before):
         if not isinstance(before_ids, list) or any(type(i) is not int or i <= 0 for i in before_ids):
             raise ValueError('invalid admission cache IDs')
         before_ids = set(before_ids)
-        entries = inv()
-        # The cache list can briefly lag a completed upload.
-        for delay in (2, 4):
-            if saved_ids(entries, keep, ref) - before_ids:
-                break
-            time.sleep(delay)
+        # Only retry a complete inventory whose upload is not yet visible.
+        for delay in (0, 2, 4):
+            if delay:
+                time.sleep(delay)
             entries = inv()
-        confirmed = saved_ids(entries, keep, ref) - before_ids
-        if not confirmed:
+            confirmed = saved_ids(entries, keep, ref) - before_ids
+            if confirmed:
+                break
+        else:
             raise ValueError('no new positive-size cache ID for the saved key and branch')
         # Only prune IDs seen before the save; a later writer may share this tier.
         owned = {e['id'] for e in entries if owner(e['key']) == prefix}

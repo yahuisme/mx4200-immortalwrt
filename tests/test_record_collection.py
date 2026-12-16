@@ -29,7 +29,8 @@ def write_device_manifests_fixture(base):
     directory.mkdir()
     for board in BOARDS:
         rows = ['base-files - 1.0-r1\n', 'curl - 8.1-r1\n',
-                *(f'{name} - 1-r1\n' for name in ('ip-full', 'kmod-inet-diag', 'kmod-nft-tproxy', 'kmod-tun',
+                *(f'{name} - 1-r1\n' for name in ('ip-full', 'kmod-inet-diag', 'kmod-nft-tproxy', 'kmod-tcp-bbr', 'kmod-tun',
+                                                    'luci-base', 'luci-i18n-base-zh-cn', 'luci-mod-system',
                                                     'luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn',
                                                     'sing-box-tiny'))]
         if board != 'linksys_homewrk':
@@ -72,9 +73,12 @@ docker() { [ "$*" = 'stop DK' ]; }
                 ('symlink', 'Invalid device manifest: linksys_homewrk'),
                 ('wrong-board', 'Invalid device manifest: linksys_homewrk'),
                 ('image-missing', 'Firmware images invalid:'),
+                ('missing-curl', 'missing standard packages: curl'),
+                ('missing-kmod-tcp-bbr', 'missing standard packages: kmod-tcp-bbr'),
+                ('missing-luci-mod-system', 'missing standard packages: luci-mod-system'),
                 ('missing-ip-full', 'missing native proxy packages: ip-full'),
-                ('missing-tun', 'missing native proxy packages: kmod-tun'),
-                ('missing-tiny', 'missing native proxy packages: sing-box-tiny'),
+                ('missing-kmod-tun', 'missing native proxy packages: kmod-tun'),
+                ('missing-sing-box-tiny', 'missing native proxy packages: sing-box-tiny'),
                 ('full-core', 'unexpected full sing-box package')):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
@@ -100,12 +104,10 @@ docker() { [ "$*" = 'stop DK' ]; }
                         home.write_bytes((manifests / 'linksys_mx4200v1.manifest').read_bytes())
                     elif fault == 'image-missing':
                         (output / IMAGE).unlink()
-                    elif fault == 'missing-ip-full':
-                        home.write_text(home.read_text().replace('ip-full - 1-r1\n', ''))
-                    elif fault == 'missing-tun':
-                        home.write_text(home.read_text().replace('kmod-tun - 1-r1\n', ''))
-                    elif fault == 'missing-tiny':
-                        home.write_text(home.read_text().replace('sing-box-tiny - 1-r1\n', ''))
+                    elif fault.startswith('missing-'):
+                        package = fault.removeprefix('missing-')
+                        home.write_text(''.join(row for row in home.read_text().splitlines(keepends=True)
+                                                if not row.startswith(package + ' - ')))
                     elif fault == 'full-core':
                         home.write_text(''.join(sorted(home.read_text().splitlines(keepends=True) + ['sing-box - 1-r1\n'])))
                 result = subprocess.run(['bash', '-e', '-c', shell], cwd=base, capture_output=True, text=True,

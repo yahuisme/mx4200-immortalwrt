@@ -77,6 +77,9 @@ def validate_device_manifest(data, board):
         raise ValueError('unexpected Advanced Reboot package inventory for this board')
     if 'sing-box' in names:
         raise ValueError('unexpected full sing-box package')
+    missing = {'curl', 'kmod-tcp-bbr', 'luci-base', 'luci-i18n-base-zh-cn', 'luci-mod-system'}.difference(names)
+    if missing:
+        raise ValueError('missing standard packages: ' + ', '.join(sorted(missing)))
     missing = NATIVE_PROXY_PACKAGES.difference(names)
     if missing:
         raise ValueError('missing native proxy packages: ' + ', '.join(sorted(missing)))

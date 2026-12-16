@@ -141,7 +141,8 @@ class HelperTests(unittest.TestCase):
         cases = [(size, True) for size in fixture['measured_bytes'].values()]
         cases += [(3_073_054_226, True), (3_062_846_599, True),
                   (3_237_280_968, True), (3_237_264_647, True),
-                  (3_300_000_000, True), (3_300_000_001, False)]
+                  (3_555_807_259, True), (3_555_802_605, True),
+                  (3_600_000_000, True), (3_600_000_001, False)]
         for size, accepted in cases:
             with self.subTest(size=size):
                 def compress(args, **kwargs):
@@ -157,35 +158,36 @@ class HelperTests(unittest.TestCase):
                 self.reset([])
                 self.assertEqual(self.admit(size, DL), accepted, self.log)
                 if not accepted:
-                    diagnostic = f'archive exceeds per-entry cap ({size} > 3300000000 bytes)'
+                    diagnostic = f'archive exceeds per-entry cap ({size} > 3600000000 bytes)'
                     self.assertIn(f'dl: {diagnostic}', log.getvalue())
                     self.assertIn(f'{DL}: {diagnostic}', self.log)
                 self.assertFalse(self.deletes())
 
-    def test_current_paginated_inventory_and_download_double_generation(self):
+    def test_legacy_paginated_inventory_charged_at_download_cap(self):
         from unittest.mock import patch
         fixture = json.loads((ROOT / 'tests/fixtures/download-cache-inventory.json').read_text())
-        for distro, pages in fixture['snapshots'].items():
+        for pages in fixture['snapshots'].values():
             # Preserve the real paginated API response, including IDs and refs.
             with patch.object(h.subprocess, 'check_output', return_value=json.dumps(pages)) as api:
                 entries = h.inv()
             self.assertEqual(api.call_args.args[0][2:4], ['--paginate', '--slurp'])
             self.assertEqual(len(entries), pages[0]['total_count'])
             self.assertEqual(len({e['id'] for e in entries}), len(entries))
-            for maximal_old in (False, True):
-                inventory = [dict(e) for e in entries]
-                if maximal_old:
-                    for e in inventory:
-                        if h.owner(e['key']) == DL:
-                            # Conservatively reserve an outer wrapper for the old
-                            # capped inner archive as well as the new candidate.
-                            e['size_in_bytes'] = 3_300_000_000 + h.HEADROOM
-                for size in (fixture['measured_bytes'][distro], 3_237_280_968, 3_300_000_000):
-                    with self.subTest(distro=distro, maximal_old=maximal_old, size=size):
-                        self.reset(inventory)
-                        self.assertTrue(self.admit(size, DL), self.log)
-                        self.assertFalse(self.deletes())
-                        self.assertEqual(self.snapshot()['entries'], inventory)
+            # These are legacy W1700K entries, not MX download generations.
+            self.assertTrue(all(h.owner(e['key']) is None for e in entries))
+            self.reset(entries)
+            self.assertTrue(self.admit(h.SLOTS[DL], DL), self.log)
+            self.assertFalse(self.deletes())
+
+    def test_mx_download_rollover_without_predeletion(self):
+        # Main after run 49581016192, then a second rollover at the full cap.
+        for old in (3_267_335_974, h.SLOTS[DL] + h.HEADROOM):
+            inventory = [entry(1, TC + 'old', 1_111_532_945), entry(2, CC + 'old', 1_148_047_683),
+                         entry(3, 'tb-v1-mx4200-arm64-old', 222_035_601), entry(4, DL + 'old', old)]
+            self.reset(inventory)
+            self.assertTrue(self.admit(3_600_000_000, DL), self.log)
+            self.assertFalse(self.deletes())
+            self.assertEqual(self.snapshot()['entries'], inventory)
 
     def test_all_tiers_at_caps_reject_every_replacement(self):
         entries = [entry(i, prefix + 'old', size)
@@ -459,6 +461,7 @@ class HelperTests(unittest.TestCase):
 
     def test_invalid_inventory_fails_closed(self):
         for entries in ([entry(1, 'legacy', -1)], [entry(1, 'legacy', '100')],
+                        [entry(1, '')], [entry(1, 'legacy', ref='')],
                         [entry(1, 'legacy'), entry(1, 'duplicate')]):
             self.reset(entries)
             self.assertFalse(self.admit(1))
