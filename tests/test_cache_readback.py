@@ -61,10 +61,18 @@ class ReadbackTests(unittest.TestCase):
     def test_api_error_is_not_hidden(self):
         self.replay([OSError('API unavailable')], False, [])
 
+    def test_complete_but_stale_inventory_retries_without_redeleting(self):
+        after = [entry(1, TC + 'new'), entry(3, 'unrelated')]
+        stale = pages(after + [entry(2, TC + 'old')])
+        self.replay([stale, pages(after)], True, [2])
+        self.replay([pages(after, total=3), stale, pages(after)], True, [2, 4])
+        self.assertIn('old generation deletion not confirmed',
+                      self.replay([stale] * 3, False, [2, 4]))
+
     def test_retry_does_not_weaken_saved_key_or_deletion_checks(self):
         for after in ([], [entry(1, TC + 'new', size=0)],
                       [entry(1, TC + 'new', ref='refs/heads/other')],
-                      [entry(1, TC + 'new'), entry(2, TC + 'old')]):
+                      [entry(2, TC + 'old')]):
             with self.subTest(after=after):
                 self.replay([pages([], total=1), pages(after)], False, [2])
 
