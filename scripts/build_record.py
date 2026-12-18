@@ -12,6 +12,7 @@ import sys
 
 try:
     from .build_profile import load
+    from .check_defaults import FORBIDDEN_PACKAGES
     from .firmware_images import collect as collect_images
     from .external_packages import (ADVANCED_REBOOT_PACKAGES, ARCH, DEVICE_MANIFESTS,
                                     FORMAL_BOARDS, NATIVE_PROXY_PACKAGES, PACKAGE_ROW, REPOSITORIES)
@@ -19,6 +20,7 @@ except ImportError:
     # Also support direct execution and importlib file-based test loaders.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from build_profile import load
+    from check_defaults import FORBIDDEN_PACKAGES
     from firmware_images import collect as collect_images
     from external_packages import (ADVANCED_REBOOT_PACKAGES, ARCH, DEVICE_MANIFESTS,
                                    FORMAL_BOARDS, NATIVE_PROXY_PACKAGES, PACKAGE_ROW, REPOSITORIES)
@@ -77,7 +79,11 @@ def validate_device_manifest(data, board):
         raise ValueError('unexpected Advanced Reboot package inventory for this board')
     if 'sing-box' in names:
         raise ValueError('unexpected full sing-box package')
-    missing = {'curl', 'kmod-tcp-bbr', 'luci-base', 'luci-i18n-base-zh-cn', 'luci-mod-system'}.difference(names)
+    forbidden = set(FORBIDDEN_PACKAGES).intersection(names)
+    if forbidden:
+        raise ValueError('forbidden packages: ' + ', '.join(sorted(forbidden)))
+    missing = {'curl', 'kmod-tcp-bbr', 'luci-base', 'luci-i18n-base-zh-cn', 'luci-mod-system',
+               'cpufreq', 'etherwake', 'ttyd', 'luci-app-cpufreq', 'luci-app-wol', 'luci-app-ttyd'}.difference(names)
     if missing:
         raise ValueError('missing standard packages: ' + ', '.join(sorted(missing)))
     missing = NATIVE_PROXY_PACKAGES.difference(names)

@@ -31,6 +31,8 @@ def write_device_manifests_fixture(base):
         rows = ['base-files - 1.0-r1\n', 'curl - 8.1-r1\n',
                 *(f'{name} - 1-r1\n' for name in ('ip-full', 'kmod-inet-diag', 'kmod-nft-tproxy', 'kmod-tcp-bbr', 'kmod-tun',
                                                     'luci-base', 'luci-i18n-base-zh-cn', 'luci-mod-system',
+                                                    'cpufreq', 'etherwake', 'ttyd', 'luci-app-cpufreq',
+                                                    'luci-app-wol', 'luci-app-ttyd',
                                                     'luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn',
                                                     'sing-box-tiny'))]
         if board != 'linksys_homewrk':
@@ -76,6 +78,10 @@ docker() { [ "$*" = 'stop DK' ]; }
                 ('missing-curl', 'missing standard packages: curl'),
                 ('missing-kmod-tcp-bbr', 'missing standard packages: kmod-tcp-bbr'),
                 ('missing-luci-mod-system', 'missing standard packages: luci-mod-system'),
+                ('missing-ttyd', 'missing standard packages: ttyd'),
+                ('missing-luci-app-wol', 'missing standard packages: luci-app-wol'),
+                ('missing-cpufreq', 'missing standard packages: cpufreq'),
+                ('usteer', 'forbidden packages: usteer'),
                 ('missing-ip-full', 'missing native proxy packages: ip-full'),
                 ('missing-kmod-tun', 'missing native proxy packages: kmod-tun'),
                 ('missing-sing-box-tiny', 'missing native proxy packages: sing-box-tiny'),
@@ -108,8 +114,10 @@ docker() { [ "$*" = 'stop DK' ]; }
                         package = fault.removeprefix('missing-')
                         home.write_text(''.join(row for row in home.read_text().splitlines(keepends=True)
                                                 if not row.startswith(package + ' - ')))
-                    elif fault == 'full-core':
-                        home.write_text(''.join(sorted(home.read_text().splitlines(keepends=True) + ['sing-box - 1-r1\n'])))
+                    elif fault in ('full-core', 'usteer'):
+                        package = 'sing-box' if fault == 'full-core' else 'usteer'
+                        rows = home.read_text().splitlines(keepends=True) + [f'{package} - 1-r1\n']
+                        home.write_text(''.join(sorted(rows)))
                 result = subprocess.run(['bash', '-e', '-c', shell], cwd=base, capture_output=True, text=True,
                                         env=dict(os.environ, DK_OPENWRT=tmp, IMAGE_ID='sha256:' + 'a'*64,
                                                  BUILDER_FINGERPRINT='b'*64,

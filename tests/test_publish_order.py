@@ -136,14 +136,12 @@ docker_exec() {
     elif [ "$1" = python3 ] && [ "$2" = /cache-scripts/cache.py ]; then
         [ "$FAULT" != package ] || return 17
         if [ "$FAULT" = download_pack ] && [ "$3" = dl ]; then
-            truncate -s 100 dlarchive/dl.tar.gz
+            truncate -s 100 dlarchive/dl.tar.zst
             return 17
         fi
         mkdir -p "${5#/}"
         case "$3" in
-            toolchain) truncate -s 100 "${5#/}/toolchain.tar.zst";;
-            ccache) truncate -s 100 "${5#/}/ccache.tar.zst";;
-            dl) truncate -s 100 "${5#/}/dl.tar.gz";;
+            toolchain|ccache|dl) truncate -s 100 "${5#/}/$3.tar.zst";;
             *) return 99;;
         esac
     else

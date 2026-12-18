@@ -352,7 +352,7 @@ jobs:
         fi
         if [ '${{ steps.dl_changed.outputs.save }}' = true ]; then
           if ! docker_exec DK python3 /cache-scripts/cache.py dl /dlcache /dlarchive unused; then
-            sudo rm -f -- dlarchive/dl.tar.gz
+            sudo rm -f -- dlarchive/dl.tar.zst
             echo '::warning::Download cache archive unavailable; skipping its save.'
           fi
         fi
@@ -406,7 +406,7 @@ jobs:
     - name: Check download cache budget
       id: dl_budget
       if: steps.dl_changed.outputs.save == 'true'
-      run: python3 scripts/cache_helper.py admit 'dl-v1-mx4200-arm64.' dlarchive/dl.tar.gz '${{ steps.dl.outputs.cache-primary-key }}'
+      run: python3 scripts/cache_helper.py admit 'dl-v1-mx4200-arm64.' dlarchive/dl.tar.zst '${{ steps.dl.outputs.cache-primary-key }}'
     - name: Save download cache
       uses: actions/cache/save@v6
       if: steps.dl_budget.outputs.save == 'true'
