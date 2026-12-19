@@ -78,11 +78,8 @@ TTL 接线：  GND     RX      不接    TX
 
 ### 方式一：TFTP
 
-> [!NOTE]
-> [HomeWRK 实机记录](https://www.getpicion.com/archives/8826)展示了 TFTP 传输，本项目尚未用发布镜像实测完整流程。
-
 1. 显示文件扩展名，找到文件名含 `linksys_homewrk`、以 `initramfs-uImage.itb` 结尾的临时镜像。
-2. 新建 `C:\tftp`，只把临时镜像复制进去，改名为 `homewrk.itb`，不要解压。
+2. 新建 `C:\tftp`，只把临时镜像复制进去，改名为 `initramfs-uImage.itb`，不要解压。
 
 #### 电脑有线网卡
 
@@ -117,12 +114,12 @@ setenv serverip 192.168.1.10
 ```
 
 ```text
-tftpboot 0x44000000 homewrk.itb
+tftpboot 0x44000000 initramfs-uImage.itb
 ```
 
 **② 核对传输结果**
 
-- Tftpd64 请求名：`homewrk.itb`
+- Tftpd64 请求名：`initramfs-uImage.itb`
 - 串口加载地址：`0x44000000`
 - `Bytes transferred`：与文件属性中「大小」的字节数一致
 
