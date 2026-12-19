@@ -40,7 +40,7 @@
 > [!TIP]
 > **免拆机救援**：已设置 U 盘优先启动且 U-Boot 正常时，拔掉 WAN 网线，断电插入[启动 U 盘](#制作启动-u-盘)再通电。成功启动临时系统后，直接[网页安装正式固件](#网页安装正式固件)。
 
-首次安装准备 Windows 电脑、网线、空 U 盘和 3.3V USB-TTL 及驱动。下载 [PuTTY 中文版](https://github.com/larryli/putty/releases/latest) 和 [Rufus 便携版](https://rufus.ie/zh/)，保存本页以便离线复制命令。
+首次安装准备 Windows 电脑、网线、空 U 盘和 3.3V USB-TTL 及驱动。下载 [Tabby](https://github.com/Eugeny/tabby/releases/latest)（Windows x64 选 `…-portable-x64.zip`，解压后运行 `Tabby.exe`）和 [Rufus 便携版](https://rufus.ie/zh/)，保存本页以便离线复制命令。
 
 ### 制作启动 U 盘
 
@@ -64,23 +64,20 @@
 TTL 接线：  GND     RX      不接    TX
 ```
 
-插入 USB-TTL，在「设备管理器 → 端口」查看 COM 号，设置 PuTTY：
+插入 USB-TTL，在 Windows「设备管理器 → 端口」查看 COM 号（如 `COM3`）。
 
-```text
-连接类型：串口（Serial）
-串口：实际 COM 号，例如 COM3
-速度：115200
-数据位：8
-停止位：1
-校验：无（None）
-流控：无（None）
-```
+在 Tabby 打开「设置 → 配置和连接 → 新建 → 新配置」，选择「串口连接」（Serial connection）。
+
+- **通用**：设备选实际 COM 号，波特率填 `115200`。输入、输出模式和换行设置保持默认。
+- **高级设置**：数据位数 `8`，停止位 `1`，奇偶校验选「无」。关闭所有流控开关（RTS/CTS、XON、XOFF、Xany）。
+
+保存配置，鼠标移到该配置上，点击 ▶ 打开串口。
 
 ### 设置 U 盘优先启动
 
 保存后每次开机先尝试 U 盘；未插盘则启动内部系统。只用可信 U 盘。
 
-打开 PuTTY 串口，将启动 U 盘插入路由器，用原装电源通电。看到 `Hit any key to stop autoboot` 时按键进入 **U-Boot 命令行**（不是 SSH）。
+保持串口连接，将启动 U 盘插入路由器，用原装电源通电。看到 `Hit any key to stop autoboot` 时按键进入 **U-Boot 命令行**（不是 SSH）。
 
 **逐条复制，不带换行。** 核对回显再按回车，结果符合预期且提示符返回后再继续。丢字或意外报错就停止。
 
