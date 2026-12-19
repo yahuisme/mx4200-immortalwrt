@@ -40,7 +40,7 @@
 > [!TIP]
 > **免拆机救援**：已设置 U 盘优先启动且 U-Boot 正常时，拔掉 WAN 网线，断电插入[启动 U 盘](#制作启动-u-盘)再通电。成功启动临时系统后，直接[网页安装正式固件](#网页安装正式固件)。
 
-首次安装准备 Windows 电脑、网线、空 U 盘和 3.3V USB-TTL 及驱动。下载 [Tabby](https://github.com/Eugeny/tabby/releases/latest)（Windows x64 选 `…-portable-x64.zip`，解压后运行 `Tabby.exe`）和 [Rufus 便携版](https://rufus.ie/zh/)，保存本页以便离线复制命令。
+首次安装准备 Windows 电脑、网线、空 U 盘和 3.3V USB-TTL 及驱动。下载 [Termius for Windows](https://termius.com/download/windows) 官方安装程序（官方说明：Microsoft Store 版在部分情况下可能出现空白终端、无法建立串口连接；遇到问题可改装官网版，或安装 Termius Beta。）和 [Rufus 便携版](https://rufus.ie/zh/)，保存本页以便离线复制命令。
 
 ### 制作启动 U 盘
 
@@ -66,12 +66,7 @@ TTL 接线：  GND     RX      不接    TX
 
 插入 USB-TTL，在 Windows「设备管理器 → 端口」查看 COM 号（如 `COM3`）。
 
-在 Tabby 打开「设置 → 配置和连接 → 新建 → 新配置」，选择「串口连接」（Serial connection）。
-
-- **通用**：设备选实际 COM 号，波特率填 `115200`。输入、输出模式和换行设置保持默认。
-- **高级设置**：数据位数 `8`，停止位 `1`，奇偶校验选「无」。关闭所有流控开关（RTS/CTS、XON、XOFF、Xany）。
-
-保存配置，鼠标移到该配置上，点击 ▶ 打开串口。
+在 Termius 打开 Vault → Hosts，选择 Serial，选中设备管理器中的 USB-TTL COM 端口；在 Advanced 中设置波特率 `115200`、数据位 `8`、停止位 `1`、无奇偶校验，并关闭流控。点击 Connect 打开串口。
 
 ### 设置 U 盘优先启动
 
