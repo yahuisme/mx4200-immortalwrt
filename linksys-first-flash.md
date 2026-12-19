@@ -40,7 +40,7 @@
 > [!TIP]
 > **免拆机救援**：已设置 U 盘优先启动且 U-Boot 正常时，拔掉 WAN 网线，断电插入[启动 U 盘](#制作启动-u-盘)再通电。成功启动临时系统后，直接[网页安装正式固件](#网页安装正式固件)。
 
-首次安装准备 Windows 电脑、网线、空 U 盘和 3.3V USB-TTL 及驱动。下载 [Termius for Windows](https://termius.com/download/windows) 官方安装程序（官方说明：Microsoft Store 版在部分情况下可能出现空白终端、无法建立串口连接；遇到问题可改装官网版，或安装 Termius Beta。）和 [Rufus 便携版](https://rufus.ie/zh/)，保存本页以便离线复制命令。
+首次安装准备 Windows 电脑、网线、空 U 盘和 3.3V USB-TTL 及驱动。请从 [Termius 官网](https://termius.com/download/windows)下载并安装 Windows 版（不要从 Microsoft Store 安装；Store 版目前不支持串口连接），并下载 [Rufus 便携版](https://rufus.ie/zh/)。保存本页以便离线复制命令。
 
 ### 制作启动 U 盘
 
