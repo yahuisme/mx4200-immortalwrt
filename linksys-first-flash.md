@@ -1,7 +1,7 @@
 # Linksys MX4200 / MX4300 / HomeWRK 首次刷机与升级
 
 - **MX4200 / MX4300**：原厂后台刷 `factory.bin`，再用 LuCI 刷 `sysupgrade.bin`。
-- **HomeWRK**：首次拆机接 TTL，从 U 盘启动临时系统，再用 LuCI 安装。
+- **HomeWRK**：首次拆机接 TTL，通过 TFTP 或 U 盘启动临时系统，再用 LuCI 安装。
 - **已装本项目固件**：[日常升级](#4-登录与日常升级)只需 `sysupgrade.bin`。
 
 ## 1. 下载固件
@@ -18,7 +18,7 @@
 | [MX4300](#2-mx4200--mx4300-安装) | MX4300 | `linksys_mx4300` | `squashfs-factory.bin` |
 | [HomeWRK](#3-homewrk-安装) | MX4300 | `linksys_homewrk` | `initramfs-uImage.itb` |
 
-电脑关闭 Wi-Fi，直连 LAN 口，自动获取 IP 和 DNS。拔掉 WAN 网线。**校验失败不要强刷，刷写期间不要断电。**
+电脑关闭 Wi-Fi，直连 LAN 口，默认自动获取 IP 和 DNS（使用 TFTP 时临时改为静态 IP）。拔掉 WAN 网线。**校验失败不要强刷，刷写期间不要断电。**
 
 ## 2. MX4200 / MX4300 安装
 
@@ -38,23 +38,19 @@
 ## 3. HomeWRK 安装
 
 > [!TIP]
-> **免拆机救援**：已设置 U 盘优先启动且 U-Boot 正常时，拔掉 WAN 网线，断电插入[启动 U 盘](#制作启动-u-盘)再通电。成功启动临时系统后，直接[网页安装正式固件](#网页安装正式固件)。
+> **免拆机救援**：已设置 U 盘优先启动且 U-Boot 正常时，拔掉 WAN 网线，断电插入[启动 U 盘](#制作启动-u-盘)再通电。临时系统启动成功后，直接[网页安装正式固件](#网页安装正式固件)。
 
-首次安装准备 Windows 电脑、网线、空 U 盘和 3.3V USB-TTL 及驱动。下载 [PuTTY 中文版](https://github.com/larryli/putty/releases/latest) 和 [Rufus 便携版](https://rufus.ie/zh/)，保存本页以便离线复制命令。
+### 准备工具
 
-### 制作启动 U 盘
+首次安装需拆机接 TTL。准备 Windows 电脑、网线、3.3V USB-TTL 及驱动，下载 [PuTTY 中文版](https://github.com/larryli/putty/releases/latest)。另选一组工具，保存本页以便离线复制命令。
 
-> [!WARNING]
-> 写入会清空整个 U 盘。核对型号和容量，勿选电脑硬盘。
+- **TFTP**：[Tftpd64](https://github.com/PJO2/tftpd64/releases/)，无需 U 盘，不改启动顺序。
+- **U 盘**：空 U 盘和 [Rufus 便携版](https://rufus.ie/zh/)，可设置 U 盘优先启动，方便日后救援。
 
-1. 显示文件扩展名，将 `initramfs-uImage.itb` 改名为 `initramfs.img`，不解压、不转换。
-2. 插入 U 盘，以管理员身份打开 Rufus，选中该盘。
-3. 按 **Alt＋M** 切换「忽略启动标记」；若状态显示关闭，再按一次，确认已开启。
-4. 选 `initramfs.img`，点「开始」。若询问写入方式，选 **DD 镜像模式**。写完后 Windows 提示格式化时点「取消」。
+### 接线与 PuTTY 设置
 
-### 接线与串口设置
-
-拔掉 WAN 网线，路由器断电后拆机。对照[串口说明](https://openwrt.org/toh/linksys/mx4300#serial)确认白色六针插座的第 1 针（GND）。下图第 1 针在左，方向不明不要接线。
+1. 拔掉 WAN 网线，路由器断电后拆机。电脑直连 LAN 口。
+2. 对照[串口说明](https://openwrt.org/toh/linksys/mx4300#serial)找到白色六针插座的第 1 针（GND）。下图第 1 针在左，方向不明不要接线。
 
 **只接下图三根线，使用 3.3V TTL。不接 VCC，不用 5V TTL 或 RS-232。**
 
@@ -76,13 +72,87 @@ TTL 接线：  GND     RX      不接    TX
 流控：无（None）
 ```
 
-### 设置 U 盘优先启动
+路由器暂不通电。接好串口后，**只选一种方式**：[方式一：TFTP](#方式一tftp) · [方式二：U 盘](#方式二u-盘)。
+
+以下命令只在原厂 U-Boot 中执行。**逐条复制，不带换行。** 核对回显再按回车，结果符合预期且提示符返回后再继续。丢字或意外报错就停止。
+
+### 方式一：TFTP
+
+> [!NOTE]
+> [HomeWRK 实机记录](https://www.getpicion.com/archives/8826)展示了 TFTP 传输，本项目尚未用发布镜像实测完整流程。
+
+1. 显示文件扩展名，找到文件名含 `linksys_homewrk`、以 `initramfs-uImage.itb` 结尾的临时镜像。
+2. 新建 `C:\tftp`，只把临时镜像复制进去，改名为 `homewrk.itb`，不要解压。
+
+#### 电脑有线网卡
+
+暂时关闭 Wi-Fi、VPN 和虚拟网卡，手动设置有线网卡的 IPv4：
+
+```text
+IP 地址：  192.168.1.10
+子网掩码： 255.255.255.0
+默认网关： 留空
+DNS：      留空
+```
+
+#### Tftpd64
+
+- `Current Directory`：`C:\tftp`
+- `Server interfaces`：`192.168.1.10`
+- 防火墙弹窗：允许 Tftpd64 通过专用网络。
+
+#### 启动临时系统
+
+1. 打开 PuTTY 串口，保持 Tftpd64 运行。路由器不插 U 盘，用原装电源通电。
+2. 看到 `Hit any key to stop autoboot` 时按回车，确认进入原厂 U-Boot（通常为 `IPQ807x#`）。
+
+**① 设置临时 IP 并下载镜像。** 不要执行 `saveenv`。
+
+```text
+setenv ipaddr 192.168.1.1
+```
+
+```text
+setenv serverip 192.168.1.10
+```
+
+```text
+tftpboot 0x44000000 homewrk.itb
+```
+
+**② 核对传输结果**
+
+- Tftpd64 请求名：`homewrk.itb`
+- 串口加载地址：`0x44000000`
+- `Bytes transferred`：与文件属性中「大小」的字节数一致
+
+**三项都相符且已返回 U-Boot 提示符，才执行下条命令。** [下载失败或一直显示 T？](#遇到问题)
+
+```text
+bootm 0x44000000
+```
+
+**③ 从串口确认临时系统启动成功。** 启动失败或回到原系统时不要刷写。
+
+关闭 Tftpd64，将有线网卡改回自动获取 IP 和 DNS，直接[网页安装正式固件](#网页安装正式固件)。
+
+### 方式二：U 盘
+
+#### 制作启动 U 盘
+
+> [!WARNING]
+> 写入会清空整个 U 盘。核对型号和容量，勿选电脑硬盘。
+
+1. 显示文件扩展名，将 `initramfs-uImage.itb` 改名为 `initramfs.img`，不解压、不转换。
+2. 插入 U 盘，以管理员身份打开 Rufus，选中该盘。
+3. 按 **Alt＋M** 切换「忽略启动标记」；若状态显示关闭，再按一次，确认已开启。
+4. 选 `initramfs.img`，点「开始」。若询问写入方式，选 **DD 镜像模式**。写完后 Windows 提示格式化时点「取消」。
+
+#### 设置 U 盘优先启动
 
 保存后每次开机先尝试 U 盘；未插盘则启动内部系统。只用可信 U 盘。
 
 打开 PuTTY 串口，将启动 U 盘插入路由器，用原装电源通电。看到 `Hit any key to stop autoboot` 时按键进入 **U-Boot 命令行**（不是 SSH）。
-
-**逐条复制，不带换行。** 核对回显再按回车，结果符合预期且提示符返回后再继续。丢字或意外报错就停止。
 
 **① 检查原设置**
 
@@ -129,11 +199,26 @@ reset
 
 1. 电脑接 LAN，自动获取 IP 后登录 `192.168.1.1`（`root`，密码留空）。
 2. 在 **状态 → 概览** 确认机型为 `Linksys HomeWRK`，版本与发布页标注的官方稳定版一致；无法确认就停止。
-3. **拔出 U 盘**，避免重启时再次进入临时系统。
+3. 仅 U 盘方式：**拔出 U 盘**，避免重启时再次进入临时系统。
 4. 在 **系统 → 备份 / 升级** 上传 HomeWRK 的 `squashfs-sysupgrade.bin`，无需 `factory.ubi`。
 5. **取消「保留配置」**，校验通过再确认。等待自动重启，期间不要断电。
 
 重启完成后，若网页还在等待重连，直接打开下方正式系统地址。
+
+### 遇到问题
+
+<details>
+<summary>TFTP 超时、传输不完整或不支持 tftpboot</summary>
+
+**不要执行 `bootm`。** 若一直显示 `T`，先检查网线、Tftpd64 目录、网卡地址和防火墙设置。
+
+如需改用 U 盘：
+
+1. 若仍在传输，先中止。等回到 U-Boot 提示符后再断电。
+2. 关闭 Tftpd64，将有线网卡改回自动获取 IP 和 DNS。
+3. 用原始 `initramfs-uImage.itb` 按[方式二](#方式二u-盘)制作启动 U 盘。
+
+</details>
 
 ## 4. 登录与日常升级
 
