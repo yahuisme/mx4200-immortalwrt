@@ -1,6 +1,12 @@
 # shellcheck shell=ash
 # Private UCI work for MX4200 first-boot scripts. They run in boot's subshell.
 mx_defaults_finish() {
+    trap '' HUP INT TERM
+    if [ -n "$mx_rollback" ]; then
+        # Only fixed package names from mx_defaults_commit, never UCI values.
+        # shellcheck disable=SC2086
+        mx_defaults_restore $mx_rollback
+    fi
     [ "$mx_keep_stage" = 1 ] || rm -rf "$mx_stage"
     [ -z "$mx_consumed" ] || [ "$mx_keep_deltas" = 1 ] || rm -rf "$mx_consumed"
     [ "$1" -eq 0 ] || echo 'MX4200 defaults: presets not applied' >&2
@@ -22,6 +28,7 @@ mx_defaults_begin() {
     mx_keep_stage=0
     mx_savedir=/tmp/.uci
     mx_consumed=
+    mx_rollback=
     mx_keep_deltas=0
     trap 'mx_defaults_finish "$?"' EXIT
     mkdir "$mx_stage/delta" "$mx_stage/next" "$mx_stage/prior" || exit 1
@@ -131,14 +138,12 @@ mx_defaults_commit() {
     # Set aside only the verified deltas before renaming any package. Keep
     # them recoverable until all packages finish; native commit sees only
     # later deltas on success, and all uncommitted deltas on rollback.
-    if ! mx_defaults_consume "$@"; then
-        mx_defaults_restore "$@"
-        return 1
-    fi
+    trap 'exit 1' HUP INT TERM
+    mx_rollback="$*"
+    mx_defaults_consume "$@" || return 1
     for name in "$@"; do
-        if ! mv -f "$mx_stage/next/$name" "/etc/config/$name"; then
-            mx_defaults_restore "$@"
-            return 1
-        fi
+        mv -f "$mx_stage/next/$name" "/etc/config/$name" || return 1
     done
+    mx_rollback=
+    trap - HUP INT TERM
 }

@@ -107,15 +107,21 @@ def verify(tag, inventory, group, *, draft_url=None, expected_id=None):
         slug = draft_url[len(prefix):]
         if slug != tag and not re.fullmatch(r'untagged-[0-9a-f]+', slug):
             raise ValueError('Unexpected uploaded draft URL: ' + tag)
-    release = json.loads(subprocess.check_output([
-        'gh', 'api', f'repos/{repository}/releases/tags/{quote(slug, safe="")}'], timeout=API_TIMEOUT))
-    release_id = release.get('id')
-    if (release.get('tag_name') != tag or release.get('name') != tag
-            or type(release_id) is not int or release_id <= 0
-            or (draft and release.get('html_url') != draft_url)
-            or (expected_id is not None and release_id != expected_id)
-            or release.get('draft') is not draft or release.get('prerelease') is not False):
-        raise ValueError('Unexpected release identity/state: ' + tag)
+
+    def read_release(expected_id):
+        release = json.loads(subprocess.check_output([
+            'gh', 'api', f'repos/{repository}/releases/tags/{quote(slug, safe="")}'], timeout=API_TIMEOUT))
+        release_id = release.get('id')
+        if (release.get('tag_name') != tag or release.get('name') != tag
+                or type(release_id) is not int or release_id <= 0
+                or (draft and release.get('html_url') != draft_url)
+                or (expected_id is not None and release_id != expected_id)
+                or release.get('draft') is not draft or release.get('prerelease') is not False):
+            raise ValueError('Unexpected release identity/state: ' + tag)
+        return release
+
+    release = read_release(expected_id)
+    release_id = release['id']
     verify_tag(tag, repository, workflow_sha)
     assets = release['assets']
     if len(assets) != len(expected):
@@ -142,15 +148,20 @@ def verify(tag, inventory, group, *, draft_url=None, expected_id=None):
                                    'gh', 'api', f'repos/{repository}/releases/assets/{asset_id}',
                                    '-H', 'Accept: application/octet-stream'], stdout=subprocess.PIPE) as proc:
                 assert proc.stdout is not None
-                downloaded = hashlib.sha256()
-                for chunk in iter(lambda: proc.stdout.read(1024 * 1024), b''):
-                    downloaded.update(chunk)
-                actual = 'sha256:' + downloaded.hexdigest()
+                actual = 'sha256:' + hashlib.file_digest(proc.stdout, 'sha256').hexdigest()
                 status = proc.wait()
                 if status in (124, 137):
                     raise ValueError('Release asset download timed out: ' + name)
                 if status or actual != digest:
                     raise ValueError('Release asset download mismatch: ' + name)
+    if any(not asset.get('digest') for asset in assets):
+        # A download proves the bytes of an ID, not that it is still attached.
+        def asset_identity(rows):
+            keys = ('id', 'name', 'state', 'size', 'digest', 'updated_at')
+            return sorted((tuple(row.get(key) for key in keys) for row in rows), key=lambda row: row[1])
+
+        if asset_identity(read_release(release_id)['assets']) != asset_identity(assets):
+            raise ValueError('Release assets changed during verification')
     state = 'draft' if draft else 'published release'
     print(f'Verified {state} {tag} (ID {release_id}): title, tag commit, asset names, sizes and SHA-256', file=sys.stderr)
     return release_id

@@ -110,6 +110,9 @@ if a[0] == 'api' and '/releases/tags/' in a[1]:
     if mode == 'digest': assets[0]['digest'] = 'sha256:wrong'
     if mode in ('no-digest', 'download-corrupt', 'download-failed', 'download-stalled'):
         for asset in assets: asset.pop('digest')
+    if group == 'mx4200' and mode in ('replace-draft-download', 'replace-public-download'):
+        assets[0].pop('digest')
+        if (root/'replaced').exists(): assets[0]['id'] = 2_000
     release_id = release_ids[group]
     if not draft_read and mode == 'public-replacement': release_id += 1000
     url = draft_url(group)
@@ -174,6 +177,9 @@ if a[0] == 'api' and '/releases/assets/' in a[1]:
     assert a[2:] == ['-H','Accept: application/octet-stream']
     asset_id = int(a[1].rsplit('/', 1)[-1])
     sys.stdout.buffer.write(b'wrong content' if mode == 'download-corrupt' else (root/f'asset-{asset_id}').read_bytes())
+    if mode == 'replace-draft-download' or (mode == 'replace-public-download' and (root/'public-mx4200').exists()):
+        (root/'asset-2000').write_bytes((root/f'asset-{asset_id}').read_bytes())
+        (root/'replaced').touch()
     if mode == 'download-stalled':
         sys.stdout.buffer.flush()
         (root/'started-asset-stream').touch()
@@ -550,6 +556,17 @@ class DualPublicationTests(unittest.TestCase):
             self.assertEqual(len(creates), 2)
             self.assertNotIn('firmware/mx4300-homewrk/extra.itb', creates[1])
             self.assertEqual([a for a in calls if is_delete(a)], paired_deletes((2, OLD_MX4200), (4, OLD_MX4300)))
+
+    def test_replacement_during_download_stops_publication_or_cleanup(self):
+        for mode in ('replace-draft-download', 'replace-public-download'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                result, calls = replay(base, staged_fixture(base), mode)
+                self.assertTrue((base/'replaced').exists())
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Release assets changed during verification', result.stderr)
+                self.assertEqual(sum(map(publishes, calls)), int(mode == 'replace-public-download'))
+                self.assertFalse(any(map(is_delete, calls)))
 
     def test_streamed_readback_remains_required_without_remote_digest(self):
         for mode in ('no-digest', 'download-corrupt', 'download-failed', 'download-stalled'):

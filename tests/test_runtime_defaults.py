@@ -80,7 +80,7 @@ config wifi-iface 'default_radio{i}'
         return {p.name: p.read_bytes() for p in self.cfg.iterdir() if p.is_file()}
 
     def boot(self, fail='', fail_commit='', fail_publish='', corrupt_commit='', fail_restore='',
-             short_system_commit=False, late_delta=False, fail_consume='', lose_delta=''):
+             short_system_commit=False, late_delta=False, fail_consume='', lose_delta='', interrupt=''):
         # Wrapper intercepts only injected operations. Explicit -t/-c keeps
         # even native commit confined; no host changes or service calls.
         boundary = '''
@@ -132,7 +132,12 @@ mv() {
         */next/*) [ "${2##*/}" != "$FAIL_PUBLISH" ] || return 74 ;;
         *".mx4200-"*"/$FAIL_RESTORE") [ -z "$FAIL_RESTORE" ] || return 75 ;;
     esac
-    command mv "$@"
+    command mv "$@" || return $?
+    case "$INTERRUPT:$2" in
+        consume:"$DELTA_DIR/system"|publish:*/next/system)
+            echo 'interrupted after rename' >&2
+            /usr/bin/busybox ash -c 'kill -TERM "$PPID"' ;;
+    esac
 }
 sync() { :; }
 '''
@@ -142,7 +147,7 @@ sync() { :; }
                                                       FAIL=fail, FAIL_COMMIT=fail_commit, FAIL_PUBLISH=fail_publish,
                                                       CORRUPT_COMMIT=corrupt_commit, FAIL_RESTORE=fail_restore,
                                                       SHORT_SYSTEM=str(short_system_commit), LATE_DELTA=str(late_delta),
-                                                      FAIL_CONSUME=fail_consume, LOSE_DELTA=lose_delta),
+                                                      FAIL_CONSUME=fail_consume, LOSE_DELTA=lose_delta, INTERRUPT=interrupt),
                               capture_output=True, text=True, check=True)
 
 
@@ -280,7 +285,8 @@ class RuntimeDefaultsTests(unittest.TestCase):
     def test_prior_native_deltas_survive_failure_and_are_not_replayed_on_success(self):
         for opts in ({}, {'short_system_commit': True}, {'fail_commit': 'system'},
                      {'fail_publish': 'wireless'}, {'late_delta': True}, {'fail_consume': 'wireless'},
-                     {'fail_publish': 'wireless', 'late_delta': True}):
+                     {'fail_publish': 'wireless', 'late_delta': True},
+                     {'interrupt': 'consume'}, {'interrupt': 'publish'}):
             with self.subTest(opts=opts), tempfile.TemporaryDirectory() as tmp:
                 fixture = DefaultsFixture(Path(tmp), '99-mx4200-defaults')
                 fixture.uci('add_list', 'system.@system[0].extra=earlier-system')
@@ -293,6 +299,8 @@ class RuntimeDefaultsTests(unittest.TestCase):
                     self.assertIn('committed system differs', result.stderr)
                 if opts.get('fail_consume'):
                     self.assertIn('injected delta move failure', result.stderr)
+                if opts.get('interrupt'):
+                    self.assertIn('interrupted after rename', result.stderr)
                 self.assertEqual(fixture.script.exists(), failed)
                 for name, key in (('system', 'system.@system[0]'), ('wireless', 'wireless.default_radio0')):
                     self.assertEqual(fixture.uci('get', key + '.extra'), 'earlier-' + name)
