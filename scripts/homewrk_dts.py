@@ -118,6 +118,7 @@ def prepare(root):
         if (block is None or '/delete-property/' in block[1] or
                 # Linux checks direct MAC properties before consulting NVMEM.
                 properties(block[1], r'(?:mac-address|local-mac-address|address)') or
+                re.search(r'(?<![\w,.+?#-])status\s*;', block[1]) or
                 properties(block[1], 'status') != status or properties(block[1], 'phy-handle') != phy or
                 properties(block[1], 'label') != [f'"{label}"'] or
                 properties(block[1], 'nvmem-cells') != [f'<&mac_address {offset}>'] or

@@ -24,9 +24,11 @@ native_ap() {
 }
 
 native_radio_layout() {
-    local entry radio path base_path low high
+    local entry radio path base_path low high wireless_show device_count
     # Check actual band and platform paths; never guess the PHY mapping.
-    [ "$(mx_uci show wireless | grep -c '=wifi-device$')" = 3 ] || return 1
+    wireless_show="$(mx_uci show wireless)" || return 1
+    device_count="$(printf '%s\n' "$wireless_show" | awk '/=wifi-device$/ { count++ } END { print count + 0 }')" || return 1
+    [ "$device_count" = 3 ] || return 1
     for entry in radio0:5g radio1:2g radio2:5g; do
         radio=${entry%:*}
         native_ap "$radio" &&
