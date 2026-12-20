@@ -112,13 +112,14 @@ def prepare(root):
     prefix = 'dp' if any(m[2] == 'dp2' for m in references) else 'swport'
     for port, label, offset in ((2, 'wan', 0), (3, 'lan3', 1), (4, 'lan2', 1), (5, 'lan1', 1)):
         matches = [m for m in references if m[2].endswith(str(port))]
-        block = (re.match(r'([^{}]*)\}\s*;', active[matches[0].end():])
+        block = (re.match(rf'((?:[^"{{}}]|{QUOTED})*)\}}\s*;', active[matches[0].end():])
                  if len(matches) == 1 and matches[0].groups() == (None, f'{prefix}{port}', '{') else None)
         status, phy = (['"okay"'], [f'<&qca8075_{port - 1}>']) if prefix == 'dp' else ([], [])
-        if (block is None or '/delete-property/' in block[1] or
+        if (block is None or
+                re.search(r'/delete-property/|(?<![\w,.+?#-])status\s*;',
+                          re.sub(QUOTED, '""', block[1])) or
                 # Linux checks direct MAC properties before consulting NVMEM.
                 properties(block[1], r'(?:mac-address|local-mac-address|address)') or
-                re.search(r'(?<![\w,.+?#-])status\s*;', block[1]) or
                 properties(block[1], 'status') != status or properties(block[1], 'phy-handle') != phy or
                 properties(block[1], 'label') != [f'"{label}"'] or
                 properties(block[1], 'nvmem-cells') != [f'<&mac_address {offset}>'] or

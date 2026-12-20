@@ -343,11 +343,19 @@ class HomewrkDtsTests(unittest.TestCase):
             prepare(root)
             original = path.read_text()
             prefix = 'swport'
-            # A reference in a quoted diagnostic string is not a node.
-            quoted = original + f'\n/ {{ model = "fixture: &{prefix}2 {{"; }};\n'
+            # Neither a node reference nor a property in a string is active DTS.
+            quoted = (original.replace(f'&{prefix}2 {{\n',
+                                       f'&{prefix}2 {{\n\tfixture-note = "status; /delete-property/";\n', 1)
+                      + f'\n/ {{ model = "fixture: &{prefix}2 {{"; }};\n')
             path.write_text(quoted)
             prepare(root)
             self.assertEqual(path.read_text(), quoted)
+            for override in ('status;', '/delete-property/ status;'):
+                changed = quoted.replace(f'&{prefix}2 {{\n', f'&{prefix}2 {{\n\t{override}\n', 1)
+                path.write_text(changed)
+                with self.assertRaisesRegex(ValueError, 'Ethernet MAC mapping changed'):
+                    prepare(root)
+                self.assertEqual(path.read_text(), changed)
             for separator in ('\n', ' '):
                 with self.subTest(separator=separator):
                     changed = original.rstrip() + separator + f'&{prefix}2\n{{\n\tstatus = "okay";\n}};\n'
