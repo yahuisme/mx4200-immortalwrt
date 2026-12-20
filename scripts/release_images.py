@@ -23,11 +23,32 @@ def image_paths(directory, recursive=False, names=()):
             or p.name.endswith('sysupgrade.itb') or p.name in names]
 
 
-def validate_images(directory, names):
-    paths = image_paths(directory, names=names)
+def validate_images(paths, names):
     if len(paths) != len(names) or {p.name for p in paths} != set(names) or any(
             p.is_symlink() or not p.is_file() or not p.stat().st_size for p in paths):
         raise ValueError('unexpected, missing, empty or symlink release images')
+    return paths
+
+
+def native_rows(data, contract):
+    names = set(contract['images']) - set(contract.get('external_images', []))
+    boards = {board for group in contract['release_groups'].values() for board in group['profiles']}
+    if data['target'] != contract['target'] or set(data['profiles']) != boards:
+        raise ValueError('unexpected target/profiles')
+    if not re.fullmatch(r'r[0-9]+-[0-9a-f]+', data['version_code']):
+        raise ValueError('unexpected version_code')
+    for board, profile in data['profiles'].items():
+        images = [entry for entry in profile.get('images', [])
+                  if entry.get('filesystem') != 'initramfs' or entry.get('name') in names]
+        expected = {name: 'factory' if '-factory.' in name else 'sysupgrade'
+                    for name in names if '-' + board + '-' in name}
+        if len(images) != len(expected) or {entry.get('name') for entry in images} != set(expected):
+            raise ValueError('unexpected image metadata: ' + board)
+        for entry in images:
+            if (entry.get('type') != expected[entry['name']] or entry.get('filesystem') != 'squashfs'
+                    or type(entry.get('size')) is not int or entry['size'] <= 0):
+                raise ValueError('invalid native image metadata: ' + entry['name'])
+            yield entry
 
 
 def stage(targets, output, group=None):
@@ -38,32 +59,17 @@ def stage(targets, output, group=None):
         groups = {group: all_groups[group]}
     external = set(contract.get('external_images', []))
     # GROUP selects output only; input validation always covers every native image.
-    names = {name for item in all_groups.values() for name in item['images']} - external
-    boards = {board for item in all_groups.values() for board in item['profiles']}
+    names = set(contract['images']) - external
     directory = targets / contract['target']
     selected = image_paths(targets, recursive=True, names=names)
     # Auxiliary binaries are allowed, but never another target's flash image.
-    if len(selected) != len(names) or {p.name for p in selected} != names or any(
-            p.parent != directory or p.is_symlink() or not p.is_file() or not p.stat().st_size for p in selected):
+    validate_images(selected, names)
+    if any(p.parent != directory for p in selected):
         raise ValueError('expected exact nonempty native factory/sysupgrade images')
     data = json.loads((directory / 'profiles.json').read_text())
-    if data['target'] != contract['target'] or set(data['profiles']) != boards:
-        raise ValueError('unexpected target/profiles')
-    if not re.fullmatch(r'r[0-9]+-[0-9a-f]+', data['version_code']):
-        raise ValueError('unexpected version_code')
-    for board, profile in data['profiles'].items():
-        images = [entry for entry in profile.get('images', [])
-                  if entry.get('filesystem') != 'initramfs' or entry.get('name') in names]
-        expected = {name: 'kernel' if '-initramfs-' in name else
-                    'factory' if '-factory.' in name else 'sysupgrade'
-                    for name in names if '-' + board + '-' in name}
-        if len(images) != len(expected) or {entry.get('name') for entry in images} != set(expected):
-            raise ValueError('unexpected image metadata: ' + board)
-        for entry in images:
-            if (entry.get('type') != expected[entry['name']]
-                    or entry.get('filesystem') != ('initramfs' if expected[entry['name']] == 'kernel' else 'squashfs')
-                    or entry.get('size') != (directory / entry['name']).stat().st_size):
-                raise ValueError('image metadata differs from output: ' + entry['name'])
+    for entry in native_rows(data, contract):
+        if entry['size'] != (directory / entry['name']).stat().st_size:
+            raise ValueError('image metadata differs from output: ' + entry['name'])
     # Reject all metadata/input failures before creating either group's output.
     output.mkdir()
     for key, item in groups.items():
@@ -73,7 +79,7 @@ def stage(targets, output, group=None):
         native = [name for name in item['images'] if name not in external]
         for name in native:
             shutil.copyfile(directory / name, destination / name)
-        validate_images(destination, native)
+        validate_images(image_paths(destination, names=native), native)
 
 
 if __name__ == '__main__':

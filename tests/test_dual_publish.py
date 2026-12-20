@@ -372,6 +372,7 @@ def staged_fixture(base):
     metadata.write_text(json.dumps(dict(target='qualcommax/ipq807x', version_number='SNAPSHOT', version_code='r123-aaaaaaaaaa', profiles={
         board: dict(images=[dict(name=row['name'], size=row['size'],
                                  sha256=row['digest'].removeprefix('sha256:'),
+                                 type='factory' if '-factory.' in row['name'] else 'sysupgrade',
                                  filesystem='squashfs')
                             for row in images if '-' + board + '-' in row['name']])
         for group in profile['release_groups'].values() for board in group['profiles']
@@ -665,6 +666,22 @@ class DualPublicationTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, result.stderr)
                 self.assertIn('Native image differs from profiles metadata', result.stderr)
                 self.assertFalse(any(a[0] == 'release' for a in calls))
+
+    def test_bound_metadata_still_uses_native_image_type_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            pages = staged_fixture(base)
+            path = base / 'build-record/targets/qualcommax/ipq807x/profiles.json'
+            old = hashlib.sha256(path.read_bytes()).hexdigest()
+            data = json.loads(path.read_text())
+            next(iter(data['profiles'].values()))['images'][0]['type'] = 'kernel'
+            path.write_text(json.dumps(data))
+            proof = base / 'staged-native.txt'
+            proof.write_text(proof.read_text().replace(old, hashlib.sha256(path.read_bytes()).hexdigest()))
+            result, calls = replay(base, pages)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('invalid native image metadata', result.stderr)
+            self.assertEqual(calls, [MAIN])
 
     def test_collector_inputs_must_match_stage_acceptance(self):
         for fault in ('config', 'profiles', 'source'):
