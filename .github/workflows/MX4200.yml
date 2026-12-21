@@ -1,4 +1,4 @@
-name: MX4200 ImmortalWrt Builds
+name: MX4200 Firmware
 
 on:
   workflow_dispatch:
