@@ -223,8 +223,7 @@ else: sys.exit(99)
 
 
     def test_workflow_consumers_use_health_not_raw_action_hits(self):
-        import yaml
-        steps = yaml.safe_load((REPO / '.github/workflows/MX4200.yml').read_text())['jobs']['build']['steps']
+        from test_cache_workflow import STEPS as steps
         by_id = {s['id']: s for s in steps if 'id' in s}
         for tier in ('gh', 'dl', 'tc', 'tb'):
             self.assertTrue(by_id[tier].get('continue-on-error'), tier)

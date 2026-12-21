@@ -10,7 +10,23 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / '.github/workflows/MX4200.yml'
-STEPS = yaml.safe_load(WORKFLOW.read_text())['jobs']['build']['steps']
+
+
+def expand_caches(steps):
+    """Replay the real composite with the caller's output bindings."""
+    call, = (s for s in steps if s.get('uses') == './.github/actions/maintain-caches')
+    source = (ROOT / call['uses'] / 'action.yml').read_text()
+    for key, expression in call['env'].items():
+        output = re.fullmatch(r'\$\{\{ (steps\.[\w.-]+) \}\}', expression)[1]
+        source = re.sub(r'\benv\.' + key + r'\b', output, source)
+    runs = yaml.safe_load(source)['runs']
+    assert runs['using'] == 'composite'
+    assert all(s['shell'] == 'bash -e {0}' for s in runs['steps'] if 'run' in s)
+    index = steps.index(call)
+    return steps[:index] + runs['steps'] + steps[index + 1:]
+
+
+STEPS = expand_caches(yaml.safe_load(WORKFLOW.read_text())['jobs']['build']['steps'])
 
 
 def step(name):
@@ -37,6 +53,17 @@ def render_env(item, values):
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_firmware_summary(self):
+        job = yaml.safe_load(WORKFLOW.read_text())['jobs']['build']
+        self.assertEqual(job['name'], 'Firmware')
+        steps = job['steps']
+        record, = (s for s in steps if s['name'] == 'Upload build record')
+        self.assertEqual(record['with']['name'], 'build-record-${{ github.run_attempt }}')
+        self.assertEqual(record['with']['retention-days'], 30)
+        cache, = (s for s in steps if s.get('uses') == './.github/actions/maintain-caches')
+        self.assertEqual(set(cache), {'name', 'uses', 'env'})
+        self.assertLess(steps.index(cache), steps.index(record))
+
     def test_production_bootstrap_environment_for_all_cache_states(self):
         for tc, tb, recheck, save in (('false', 'false', 'true', 'true'),
                                      ('false', 'true', 'true', 'false'),

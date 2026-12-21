@@ -6,15 +6,14 @@ import re
 import subprocess
 import tempfile
 import unittest
-import yaml
-from test_cache_workflow import render_env
+from test_cache_workflow import STEPS, render_env
 from test_cache_helper import GH
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def steps():
-    return yaml.safe_load((ROOT / '.github/workflows/MX4200.yml').read_text())['jobs']['build']['steps']
+    return STEPS
 
 
 class BootstrapWorkflowTests(unittest.TestCase):
