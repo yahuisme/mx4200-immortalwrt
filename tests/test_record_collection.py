@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 
+from scripts.build_profile import load
 from test_cache_workflow import ROOT, step
 from test_record_contract import (CUSTOM_SOURCE, external_provenance_fixture,
                                   write_custom_fixture, write_external_fixture)
@@ -16,7 +17,7 @@ class safety:
             output = base / 'bin/targets/qualcommax/ipq807x'
             output.mkdir(parents=True)
             (base / '.config').write_text('CONFIG_FIXTURE=y\n')
-            for name in json.loads((ROOT / 'user/default/build.json').read_text())['images']:
+            for name in load(ROOT / 'user/default')['images']:
                 (output / name).write_bytes(b'fixture-not-firmware')
             return output, {}
 IMAGE = 'immortalwrt-qualcommax-ipq807x-linksys_mx4200v1-squashfs-factory.bin'

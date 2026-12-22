@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Local-only workflow tests: no Docker, GitHub API, or remote writes."""
+import json
 import os
 from pathlib import Path
 import re
@@ -12,6 +13,13 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / '.github/workflows/MX4200.yml'
 
 
+def resolve_prefixes(text):
+    prefixes = json.loads((ROOT / 'user/default/build.json').read_text())['cache_prefix']
+    for tier, value in prefixes.items():
+        text = text.replace('${{ env.MX_' + tier.upper() + '_PREFIX }}', value)
+    return text
+
+
 def expand_caches(steps):
     """Replay the real composite with the caller's output bindings."""
     call, = (s for s in steps if s.get('uses') == './.github/actions/maintain-caches')
@@ -19,14 +27,14 @@ def expand_caches(steps):
     for key, expression in call['env'].items():
         output = re.fullmatch(r'\$\{\{ (steps\.[\w.-]+) \}\}', expression)[1]
         source = re.sub(r'\benv\.' + key + r'\b', output, source)
-    runs = yaml.safe_load(source)['runs']
+    runs = yaml.safe_load(resolve_prefixes(source))['runs']
     assert runs['using'] == 'composite'
     assert all(s['shell'] == 'bash -e {0}' for s in runs['steps'] if 'run' in s)
     index = steps.index(call)
     return steps[:index] + runs['steps'] + steps[index + 1:]
 
 
-STEPS = expand_caches(yaml.safe_load(WORKFLOW.read_text())['jobs']['build']['steps'])
+STEPS = expand_caches(yaml.safe_load(resolve_prefixes(WORKFLOW.read_text()))['jobs']['build']['steps'])
 
 
 def step(name):
@@ -135,9 +143,39 @@ class WorkflowTests(unittest.TestCase):
                 result = subprocess.run(['bash', '-n'], input=render(s['run'], {}), text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, (s.get('name'), result.stderr))
 
+    def test_pack_overlaps_download_check_and_joins_before_output(self):
+        # Each worker must see the other start. A sequential implementation times out.
+        stub = r"""
+        exec 3<>start 4<>finish
+        docker_exec() {
+            [[ "$*" == 'DK python3 /cache-scripts/cache.py ccache /ghcache /ccarchive unused' ]] || return 42
+            printf 'ready\n' >&3
+            read -rt 3 <&4 || return 43
+            return "$STATUS"
+        }
+        sudo() {
+            read -rt 3 <&3 || return 44
+            printf 'done\n' >&4
+            printf 'save=true\n'
+        }
+        """
+        for status in (0, 23):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp:
+                for name in ('start', 'finish'):
+                    os.mkfifo(Path(tmp) / name)
+                output = Path(tmp) / 'output'
+                result = subprocess.run(['bash', '-e', '-c', stub + step('dl_changed')['run']],
+                                        cwd=tmp, env=dict(os.environ, GITHUB_OUTPUT=str(output), STATUS=str(status)),
+                                        timeout=6, capture_output=True, text=True)
+                self.assertEqual(result.returncode, status, result.stderr)
+                if status:
+                    self.assertFalse(output.exists())
+                else:
+                    self.assertEqual(output.read_text(), 'save=true\n')
+
     def test_download_gates_and_pack(self):
         snapshot = step('Prepare build environment')
-        check = step('Check download cache changes')
+        check = step('Pack compiler cache and check downloads')
 
         self.assertLess(STEPS.index(snapshot), STEPS.index(step('Prepare source and cache key')))
         self.assertLess(STEPS.index(step('Compile firmware')), STEPS.index(check))
@@ -171,7 +209,7 @@ class WorkflowTests(unittest.TestCase):
             result = subprocess.run(['bash', '-e', '-c', stub + block], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual('cache.py dl /dlcache' in result.stdout, changed == 'true')
-            self.assertIn('cache.py ccache /ghcache', result.stdout)
+            self.assertNotIn('cache.py ccache /ghcache', result.stdout)
 
     def test_snapshot_and_post_compile_check_blocks(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -190,17 +228,28 @@ class WorkflowTests(unittest.TestCase):
                 block = render(item['run'], values)
                 if name == 'Prepare build environment':
                     block = block.split('[ -f "user/default/config.diff" ]', 1)[0]
-                result = subprocess.run(['bash', '-e', '-c', 'sudo() { "$@"; };\n' + block],
+                result = subprocess.run(['bash', '-e', '-c', 'sudo() { "$@"; }; docker_exec() { :; };\n' + block],
                                         cwd=base, env=dict(env, **render_env(item, values)), capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
             run('Prepare build environment')
-            run('Check download cache changes')
+            run('Pack compiler cache and check downloads')
             self.assertEqual(output.read_text(), 'matched-key=dl-v1-mx4200-arm64.old\nsave=false\n')
             module = dl / 'go-mod-cache/module.zip'
             module.parent.mkdir()
             module.write_bytes(b'added during compile')
-            run('Check download cache changes')
+            run('Pack compiler cache and check downloads')
             self.assertEqual(output.read_text(), 'matched-key=dl-v1-mx4200-arm64.old\nsave=false\nsave=true\n')
+
+    def test_workflow_exports_validated_checkout_prefixes_before_restore(self):
+        load = step('Load cache prefixes')
+        self.assertLess(STEPS.index(load), min(STEPS.index(step(k)) for k in ('dl', 'gh')))
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'env'
+            subprocess.run(['bash', '-e', '-c', load['run']], check=True, cwd=ROOT,
+                           env=dict(os.environ, GITHUB_ENV=str(out), DK_PROFILE='/bld/user/default'))
+            prefixes = json.loads((ROOT / 'user/default/build.json').read_text())['cache_prefix']
+            self.assertCountEqual(out.read_text().splitlines(),
+                                  [f'MX_{k.upper()}_PREFIX={v}' for k, v in prefixes.items()])
 
     def test_cache_restore_contract(self):
         tc = step('tc')
@@ -304,7 +353,7 @@ class WorkflowTests(unittest.TestCase):
                 environment = step('Prepare build environment')
                 block = environment['run'].split('[ -f "user/default/config.diff" ]', 1)[0]
                 key = 'dl-v1-mx4200-arm64.previous'
-                result = subprocess.run(['bash', '-eo', 'pipefail', '-c', 'sudo() { "$@"; };\n' + block],
+                result = subprocess.run(['bash', '-eo', 'pipefail', '-c', 'sudo() { "$@"; }; docker_exec() { :; };\n' + block],
                                         cwd=base, env=dict(env, **render_env(environment, {
                                             'steps.dl_restore.outputs.matched-key': key})),
                                         text=True, capture_output=True)
@@ -325,10 +374,10 @@ class WorkflowTests(unittest.TestCase):
                 # A freshly downloaded replacement must reseed a rejected tree.
                 if corrupt:
                     (dl / 'restored.tar').write_bytes(b'valid input')
-                item = step('Check download cache changes')
+                item = step('Pack compiler cache and check downloads')
                 values = {'steps.download.outputs.matched-key': download_env['RESTORED_DL_KEY']}
                 check = render(item['run'], values)
-                result = subprocess.run(['bash', '-eo', 'pipefail', '-c', 'sudo() { "$@"; };\n' + check],
+                result = subprocess.run(['bash', '-eo', 'pipefail', '-c', 'sudo() { "$@"; }; docker_exec() { :; };\n' + check],
                                         cwd=base, env=dict(env, **render_env(item, values)), text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(output.read_text(), matched + f'save={str(corrupt).lower()}\n')

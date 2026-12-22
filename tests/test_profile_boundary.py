@@ -13,6 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ProfileBoundaryTests(unittest.TestCase):
+    def expected(self):
+        data = json.loads((ROOT / 'user/default/build.json').read_text())
+        return dict(data, images=[name for row in data['release_groups'].values() for name in row['images']])
+
     def loader(self):
         spec = importlib.util.spec_from_file_location('boundary_profile', ROOT / 'scripts/build_profile.py')
         assert spec is not None and spec.loader is not None
@@ -21,26 +25,26 @@ class ProfileBoundaryTests(unittest.TestCase):
         return helper
 
     def test_explicit_runner_path_ignores_container_environment(self):
-        expected = json.loads((ROOT / 'user/default/build.json').read_text())
+        expected = self.expected()
         with patch.dict(os.environ, DK_PROFILE='/bld/user/default'):
             self.assertEqual(self.loader().load(ROOT / 'user/default'), expected)
 
     def test_explicit_path_is_not_replaced_by_another_valid_profile(self):
-        expected = json.loads((ROOT / 'user/default/build.json').read_text())
+        expected = self.expected()
         with tempfile.TemporaryDirectory() as directory:
             other = dict(expected, retired_cache_prefix=['old-'])
-            (Path(directory) / 'build.json').write_text(json.dumps(other))
+            (Path(directory) / 'build.json').write_text(json.dumps({k: v for k, v in other.items() if k != 'images'}))
             with patch.dict(os.environ, DK_PROFILE=directory):
                 self.assertEqual(self.loader().load(ROOT / 'user/default'), expected)
                 self.assertEqual(self.loader().load(), other)
 
     def test_container_only_mount_is_used_when_checkout_is_absent(self):
         helper = self.loader()
-        expected = json.loads((ROOT / 'user/default/build.json').read_text())
+        expected = self.expected()
         with tempfile.TemporaryDirectory() as directory:
             mount = Path(directory) / 'mounted-profile'
             mount.mkdir()
-            (mount / 'build.json').write_text(json.dumps(expected))
+            (mount / 'build.json').write_text((ROOT / 'user/default/build.json').read_text())
             absent = Path(directory) / 'container-user/default'
             with patch.dict(os.environ, DK_PROFILE=str(mount)):
                 self.assertEqual(helper.load(absent), expected)

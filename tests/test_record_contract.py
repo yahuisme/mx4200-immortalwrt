@@ -71,7 +71,7 @@ def write_external_fixture(base):
 
 class RecordContract(unittest.TestCase):
     def fixture(self, base):
-        profile = json.loads((ROOT / 'user/default/build.json').read_text())
+        profile = module('build_profile').load(ROOT / 'user/default')
         for path in (base, base / 'feeds/packages'):
             path.mkdir(parents=True, exist_ok=True)
             subprocess.run(['git', 'init', '-q', str(path)], check=True)
@@ -158,7 +158,7 @@ class RecordContract(unittest.TestCase):
             with self.assertRaises(OSError): helper.load()
             data = json.loads((ROOT / 'user/default/build.json').read_text())
             (Path(tmp) / 'build.json').write_text(json.dumps(data))
-            self.assertEqual(helper.load(), data)
+            self.assertEqual(helper.load(), helper.load(ROOT / 'user/default'))
 
     def test_readback_contract(self):
         helper = module('verify_release')

@@ -5,13 +5,16 @@ Git revisions, not firmware overlays. See installed_rootfs for opt-in single
 or four-device extracted root checks, including all actual menu siblings.
 Installed checks also require MX_MENU_RECORD=<matching build-record/build.json>;
 the recorded LuCI SHA and HomeProxy source/APK identity select a reviewed baseline,
-cross-checked against the installed packages. No expected bytes come from installed menus.
+cross-checked against the installed packages. For new HomeProxy releases use a local
+packages checkout with origin/main containing the recorded commit (../packages or
+MX_PACKAGES_REPO). No expected bytes come from installed menus.
 """
 import copy
 import hashlib
 import json
 import os
 import re
+import subprocess
 import tempfile
 from pathlib import Path
 import unittest
@@ -40,7 +43,7 @@ REVIEWED_SNAPSHOT_CUSTOMS = frozenset((SAME_SNAPSHOT_MENUS[1],
                                       '1d43ae8db0e7c96321bb5d5f6461f816f73c6884',
                                       'ca873695338185df91d3b1a85dc520410ce1031f',
                                       'bb10845087ebd27928494a11fb161a8e786e9c51'))
-# Exact source pairs that also bind the installed HomeProxy package version.
+# Frozen offline fixtures for past builds. Resolve new releases from Git below.
 LUCI_5EE584A = '5ee584a3bab1e8766c1adc9e0aae260ee766584d'
 REVIEWED_SNAPSHOT_PACKAGE_VERSIONS = {
     (LUCI_5EE584A, '9d64b87494cc2401776bbdccc06d3c403c40e5b7'): '20261222-r1',
@@ -109,6 +112,37 @@ def source_menus(revision):
     return source
 
 
+def recorded_homeproxy_version(sha, url):
+    """Read only committed files from the tracked producer, never execute its Makefile."""
+    repo = Path(os.environ.get('MX_PACKAGES_REPO', ROOT.parent / 'packages'))
+    error = f'Unreviewed HomeProxy menu source: check {sha!r} in {repo} (origin/main)'
+    assert isinstance(sha, str) and re.fullmatch('[0-9a-f]{40}', sha), error
+
+    def git(*args):
+        try:
+            return subprocess.check_output(
+                ['git', '--no-replace-objects', '--no-lazy-fetch', '-C', repo, *args], stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as exc:
+            raise AssertionError(error) from exc
+
+    assert git('config', '--get-all', 'remote.origin.url').splitlines() == [url.encode()], error
+    assert git('cat-file', '-t', sha) == b'commit\n', error
+    git('merge-base', '--is-ancestor', sha, 'refs/remotes/origin/main')
+    app = f'{sha}:luci-app-homeproxy/'
+    menu = git('cat-file', 'blob', app + 'root/usr/share/luci/menu.d/' + PROXY_MENU)
+    # Only accept the exact reviewed menu, including fields not changed by our presets.
+    assert hashlib.sha256(menu).hexdigest() == '4b1738f2c382cb3bfb4dde3dedda55b97da121e76b989691c78973fbd8943d78', error
+    recipe = git('cat-file', 'blob', app + 'Makefile').decode().splitlines()
+
+    def field(key, pattern):
+        rows = [line for line in recipe if re.match(r'\s*(?:override\s+|export\s+)?' + key + r'\b', line)]
+        assert len(rows) == 1 and re.fullmatch(key + ':=' + pattern, rows[0]), error
+        return rows[0].split(':=')[1]
+
+    field('PKG_NAME', 'luci-app-homeproxy')
+    return field('PKG_VERSION', '[0-9]{8}') + '-r' + field('PKG_RELEASE', '[1-9][0-9]*')
+
+
 def installed_source(root, record=None):
     if record is None:
         path = os.environ.get('MX_MENU_RECORD')
@@ -147,6 +181,8 @@ def installed_source(root, record=None):
             'Unreviewed HomeProxy menu source')
         sha = custom[0].get('sha')
         version = REVIEWED_SNAPSHOT_PACKAGE_VERSIONS.get((revision, sha))
+        if not version and revision == LUCI_5EE584A:
+            version = recorded_homeproxy_version(sha, custom[0]['url'])
         assert sha in reviewed or version, 'Unreviewed HomeProxy menu source'
         if version:
             assert installed_packages(root).get('luci-app-homeproxy') == version, (
@@ -456,6 +492,50 @@ class MenuOrderTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, 'installed HomeProxy version'):
                 installed_source(root, dict(record, custom_sources=[current]))
 
+    def test_recorded_homeproxy_git_source(self):
+        from revision_fixture import commit, git
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, MX_PACKAGES_REPO=tmp):
+            repo = Path(tmp)
+            git(repo, 'init', '-q', '-b', 'main')
+            url = 'https://github.com/yahuisme/packages.git'
+            git(repo, 'remote', 'add', 'origin', url)
+            app = repo / 'luci-app-homeproxy'
+            menu = app / 'root/usr/share/luci/menu.d' / PROXY_MENU
+            menu.parent.mkdir(parents=True)
+            fixture = ROOT / 'tests/fixtures/services-menu-run-48458546000.json'
+            menu.write_text(json.loads(fixture.read_text())['menus'][PROXY_MENU]['text'])
+            makefile = app / 'Makefile'
+            recipe = 'PKG_NAME:=luci-app-homeproxy\nPKG_VERSION:=20261222\nPKG_RELEASE:=2\n'
+            makefile.write_text(recipe)
+            good = commit(repo, 'new release')
+            makefile.write_text(recipe + 'PKG_RELEASE:=3\n')
+            duplicate = commit(repo, 'ambiguous release')
+            makefile.write_text(recipe)
+            menu.write_text('{}')
+            changed = commit(repo, 'changed menu')
+            git(repo, 'update-ref', 'refs/remotes/origin/main', changed)
+            local = commit(repo, 'unpublished')
+            db = repo / 'lib/apk/db/installed'
+            db.parent.mkdir(parents=True)
+            db.write_text('P:luci-base\nV:26.349.1~5ee584a\n\nP:luci-app-homeproxy\nV:20261222-r2\n\n')
+
+            def check(sha):
+                return installed_source(repo, dict(
+                    feeds=[dict(name='feed/luci', url='https://github.com/immortalwrt/luci', sha=LUCI_5EE584A)],
+                    custom_sources=[dict(name='custom/yahuisme/packages', url=url, sha=sha)]))
+
+            self.assertEqual(check(good), source_menus(LUCI_5EE584A))
+            for sha in (changed, duplicate, local, good[:7], '0' * 40, 'HEAD'):
+                with self.subTest(sha=sha), self.assertRaisesRegex(AssertionError, 'Unreviewed HomeProxy'):
+                    check(sha)
+            db.write_text(db.read_text().replace('-r2', '-r1'))
+            with self.assertRaisesRegex(AssertionError, 'installed HomeProxy version'):
+                check(good)
+            git(repo, 'remote', 'set-url', 'origin', 'https://example.invalid/packages.git')
+            with self.assertRaisesRegex(AssertionError, 'Unreviewed HomeProxy'):
+                check(good)
+
     def test_snapshot_without_password_policy_uses_native_system_menu(self):
         record = {
             'feeds': [dict(name='feed/luci', url='https://github.com/immortalwrt/luci.git',
@@ -486,9 +566,9 @@ class MenuOrderTests(unittest.TestCase):
                 db.write_text(f'P:luci-base\nV:26.349.10252~5ee584a\n\nP:luci-app-homeproxy\nV:{version}\n\n')
                 self.assertEqual(installed_source(root, updated), self.source)
 
-            # Same menu and version as 3dcd3b7, but not a reviewed source pair.
+            # A matching installed version cannot stand in for a missing Git object.
             db.write_text('P:luci-base\nV:26.349.10252~5ee584a\n\nP:luci-app-homeproxy\nV:20261221-r1\n\n')
-            unknown = dict(record['custom_sources'][0], sha='1d00870a9fa0a5721220fbd3d0328bd0c7564f29')
+            unknown = dict(record['custom_sources'][0], sha='0' * 40)
             with self.assertRaisesRegex(AssertionError, 'Unreviewed HomeProxy menu source'):
                 installed_source(root, dict(record, custom_sources=[unknown]))
 

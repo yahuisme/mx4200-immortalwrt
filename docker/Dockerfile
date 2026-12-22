@@ -9,8 +9,7 @@ RUN apt-get update \
         wget xz-utils zlib1g-dev zstd \
     && rm -rf /var/lib/apt/lists/*
 
-# Debian trixie's go1.24.4 is below the current Go 1.27 bootstrap floor (1.24.6).
-# Keep the external bootstrap separate from the feed-built final Go compiler.
+# check_go.py validates this bootstrap against the selected feed's minimum.
 ARG GO_VERSION=1.26.8
 ARG GO_SHA256=211ffced9dcb9633a55eac6364816ec0ddd951389a740e88fa8b3337971bdda0
 RUN test "$(dpkg --print-architecture)" = arm64 \

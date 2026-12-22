@@ -339,10 +339,10 @@ export -f make docker_exec docker sudo python3 git official_download
     def test_download_cache_fingerprint_failure_disables_only_download_saves(self):
         outcomes, executed, inventory, log = self.replay('fingerprint')
         self.assertLess(executed.index('Validate and stage firmware'),
-                        executed.index('Check download cache changes'))
+                        executed.index('Pack compiler cache and check downloads'))
         self.assertEqual(outcomes['Compile firmware'], 'success', log)
         self.assertEqual(outcomes['Validate and stage firmware'], 'success', log)
-        self.assertEqual(outcomes['Check download cache changes'], 'success', log)
+        self.assertEqual(outcomes['Pack compiler cache and check downloads'], 'success', log)
         self.assertIn('unsupported linked download', log)
         self.assertIn('::warning::Download cache comparison failed; skipping its save.', log)
         for name in ('Check download cache budget', 'Save download cache', 'Prune old download caches'):
@@ -359,7 +359,7 @@ export -f make docker_exec docker sudo python3 git official_download
 
     def test_failed_download_pack_preserves_publication_and_old_seed(self):
         outcomes, _, inventory, log = self.replay('download_pack')
-        self.assertEqual(outcomes['Check download cache changes'], 'success', log)
+        self.assertEqual(outcomes['Pack compiler cache and check downloads'], 'success', log)
         self.assertEqual(outcomes['Prepare build caches'], 'success', log)
         self.assertEqual(outcomes['Publish firmware and prune releases'], 'success', log)
         self.assertEqual(outcomes['Save download cache'], 'skipped', log)

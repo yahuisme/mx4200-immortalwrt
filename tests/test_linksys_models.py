@@ -50,6 +50,7 @@ class LinksysModelsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             for fault in ('overlap', 'omission', 'wrong-profile', 'duplicate-profile'):
                 broken = copy.deepcopy(data)
+                del broken['images']
                 group = broken['release_groups']['mx4300-homewrk']
                 if fault == 'overlap': group['images'][0] = data['images'][0]
                 if fault == 'omission': group['images'].pop()
@@ -64,6 +65,7 @@ class LinksysModelsTests(unittest.TestCase):
         for external in (['unexpected.itb'], data['external_images'] * 2, 'not-a-list'):
             with self.subTest(external=external), tempfile.TemporaryDirectory() as tmp:
                 broken = copy.deepcopy(data)
+                del broken['images']
                 broken['external_images'] = external
                 (Path(tmp) / 'build.json').write_text(json.dumps(broken))
                 with self.assertRaises(ValueError): module.load(tmp)

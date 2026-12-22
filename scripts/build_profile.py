@@ -39,7 +39,13 @@ def load(profile=None):
             expected.append(official)
         if not isinstance(group['images'], list) or sorted(group['images']) != sorted(expected):
             raise ValueError('release images differ from native profiles')
-        names.extend(expected)
-    if not isinstance(data['images'], list) or sorted(data['images']) != sorted(names):
-        raise ValueError('release groups must partition images')
-    return data
+        names.extend(group['images'])
+    if 'images' in data:
+        raise ValueError('define images only in release groups')
+    return dict(data, images=names)
+
+
+if __name__ == '__main__':
+    profile = load(Path(__file__).resolve().parents[1] / 'user/default')
+    for tier, prefix in profile['cache_prefix'].items():
+        print(f'MX_{tier.upper()}_PREFIX={prefix}')

@@ -118,7 +118,7 @@ class WorkflowMergeTests(unittest.TestCase):
     def test_complete_cache_success_denial_and_early_failures(self):
         for warm in (False, True):
             for changed in (False, True):
-                expected = ['ccache'] + ([] if warm else ['toolchain']) + (['dl'] if changed else []) + ['chown', 'admit']
+                expected = ([] if warm else ['toolchain']) + (['dl'] if changed else []) + ['chown', 'admit']
                 for fail, admit in [('', 'true'), ('', 'false')] + [(p, 'true') for p in expected]:
                     with self.subTest(warm=warm, changed=changed, fail=fail, admit=admit), tempfile.TemporaryDirectory() as tmp:
                         base = Path(tmp)
