@@ -1,13 +1,18 @@
 # Linksys MX4200 / MX4300 / HomeWRK 首次刷机与升级
 
-- **MX4200 / MX4300**：原厂后台刷 `factory.bin`，再用 LuCI 刷 `sysupgrade.bin`。
-- **HomeWRK**：首次拆机接 TTL，通过 U 盘或 TFTP 启动临时系统，再用 LuCI 安装。
-- **已装本项目固件**：[日常升级](#4-登录与日常升级)只需 `sysupgrade.bin`。
+**已安装本项目固件？** [日常升级](#4-登录与日常升级)只需 `sysupgrade.bin`。
+
+首次安装：
+
+- [MX4200 / MX4300](#2-mx4200--mx4300-安装)：原厂后台刷 `factory.bin`，再用 LuCI 刷 `sysupgrade.bin`。
+- [HomeWRK](#3-homewrk-安装)：拆机接 TTL，通过 U 盘或 TFTP 启动临时系统，再用 LuCI 安装。
 
 ## 1. 下载固件
 
 > [!WARNING]
-> MX4200 v1、v2 不能混刷。部分贴有 HomeWRK 标签的设备实际是 MX4300，请先根据原厂后台或原厂启动信息[核对机型](https://openwrt.org/toh/linksys/mx4300#before_installation)。临时系统显示的机型由镜像决定，不能用来识别硬件。机型不明时不要改启动设置或刷机。
+> MX4200 v1、v2 的 `factory.bin` 型号标识都是 `MX4200`。不要依赖原厂后台判断版本，上传前核对文件名中的 `linksys_mx4200v1` 或 `linksys_mx4200v2`，不可混刷。
+>
+> 部分贴有 HomeWRK 标签的设备实际是 MX4300，请先根据原厂后台或原厂启动信息[核对机型](https://openwrt.org/toh/linksys/mx4300#before_installation)。临时系统显示的机型由镜像决定，不能用来识别硬件。机型不明时不要改启动设置或刷机。
 
 首次安装从 [Releases](https://github.com/yahuisme/mx4200-immortalwrt/releases) 下载同一次发布的两个文件：本机的 `squashfs-sysupgrade.bin` 和下表最后一列的文件。
 
@@ -18,7 +23,17 @@
 | [MX4300](#2-mx4200--mx4300-安装) | MX4300 | `linksys_mx4300` | `squashfs-factory.bin` |
 | [HomeWRK](#3-homewrk-安装) | MX4300 | `linksys_homewrk` | `initramfs-uImage.itb` |
 
-电脑关闭 Wi-Fi，直连 LAN 口，默认自动获取 IP 和 DNS（使用 TFTP 时临时改为静态 IP）。拔掉 WAN 网线。**校验失败不要强刷，刷写期间不要断电。**
+### 校验文件
+
+在下载目录打开 PowerShell，将 `文件名` 换成实际名称（含扩展名）：
+
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\文件名'
+```
+
+逐个比对 `Hash` 和发布页同名文件的 SHA-256，忽略大小写。不一致请重新下载。**校验失败不要强刷，刷写期间不要断电。**
+
+首次安装前拔掉 WAN 网线，电脑关闭 Wi-Fi，直连 LAN 口，自动获取 IP 和 DNS（TFTP 时临时改为静态 IP）。
 
 ## 2. MX4200 / MX4300 安装
 
@@ -42,14 +57,16 @@
 
 ### 准备工具
 
-首次安装需拆机接 TTL。准备 Windows 电脑、网线、3.3V USB-TTL 及驱动，下载 [PuTTY 中文版](https://github.com/larryli/putty/releases/latest)。另选一组工具，保存本页以便离线复制命令。
+准备 Windows 电脑、网线、3.3V USB-TTL 及驱动，下载 [PuTTY 中文版](https://github.com/larryli/putty/releases/latest)。保存本页以便离线复制命令。
 
-- **U 盘**：空 U 盘和 [Rufus 便携版](https://rufus.ie/zh/)，可设置 U 盘优先启动，方便日后救援。
-- **TFTP**：[Tftpd64](https://github.com/PJO2/tftpd64/releases/)，无需 U 盘，不改启动顺序。
+显示文件扩展名，确认临时镜像文件名中含 `linksys_homewrk`，以 `initramfs-uImage.itb` 结尾。无需解压或转换。
+
+- **U 盘（推荐）**：空 U 盘和 [Rufus 便携版](https://rufus.ie/zh/)，保存 U 盘优先启动设置，日后可免拆机救援。
+- **TFTP**：[Tftpd64](https://github.com/PJO2/tftpd64/releases/)，仅本次从网络启动，无需 U 盘，不改启动顺序。
 
 ### 接线与 PuTTY 设置
 
-1. 拔掉 WAN 网线，路由器断电后拆机。电脑直连 LAN 口。
+1. 路由器断电后拆机。
 2. 对照[串口说明](https://openwrt.org/toh/linksys/mx4300#serial)找到白色六针插座的第 1 针（GND）。下图第 1 针在左，方向不明不要接线。
 
 **只接下图三根线，使用 3.3V TTL。不接 VCC，不用 5V TTL 或 RS-232。**
@@ -86,7 +103,7 @@ TTL 接线：  GND     RX      不接    TX
 > [!WARNING]
 > 写入会清空整个 U 盘。核对型号和容量，勿选电脑硬盘。
 
-1. 显示文件扩展名，将文件名含 `linksys_homewrk`、以 `initramfs-uImage.itb` 结尾的临时镜像改名为 `initramfs.img`，不解压、不转换。
+1. 将临时镜像的副本改名为 `initramfs.img`。
 2. 插入 U 盘，以管理员身份打开 Rufus，选中该盘。
 3. 按 **Alt＋M** 切换「忽略启动标记」；若状态显示关闭，再按一次，确认已开启。
 4. 选 `initramfs.img`，点「开始」。若询问写入方式，选 **DD 镜像模式**。写完后 Windows 提示格式化时点「取消」。
@@ -140,12 +157,11 @@ reset
 
 ### 方式二：TFTP
 
-1. 显示文件扩展名，找到文件名含 `linksys_homewrk`、以 `initramfs-uImage.itb` 结尾的临时镜像。
-2. 新建 `C:\tftp`，只把临时镜像复制进去，改名为 `initramfs-uImage.itb`，不要解压。
+新建 `C:\tftp`，只把临时镜像复制进去，改名为 `initramfs-uImage.itb`。
 
 #### 电脑有线网卡
 
-暂时关闭 Wi-Fi、VPN 和虚拟网卡，手动设置有线网卡的 IPv4：
+暂时关闭 VPN 和虚拟网卡，手动设置有线网卡的 IPv4：
 
 ```text
 IP 地址：  192.168.1.10
@@ -222,13 +238,14 @@ bootm 0x44000000
 
 ## 4. 登录与日常升级
 
-电脑重新获取 IP 后，登录 `192.168.10.1`（`root`，初始密码留空），先设置管理员和 Wi-Fi 密码，再接回 WAN。[默认设置](README.md#默认设置)
+首次安装或不保留配置升级后，电脑重新获取 IP，登录 `192.168.10.1`（`root`，初始密码留空）。先设置管理员和 Wi-Fi 密码，再接回 WAN。
 
 **日常升级**
 
-1. 在 **系统 → 备份 / 升级** 备份配置，上传对应机型和硬件版本的 `sysupgrade.bin`。
-2. 建议取消「保留配置」，尤其是从稳定版迁移到 Snapshot 时。管理地址、密码和 Wi-Fi 设置将重置。
-3. 校验通过再确认，等待自动重启，期间不要断电。
+1. 从 [Releases](https://github.com/yahuisme/mx4200-immortalwrt/releases) 下载对应机型和硬件版本的 `sysupgrade.bin` 并[校验文件](#校验文件)。
+2. 在 **系统 → 备份 / 升级** 备份配置，再上传固件。
+3. 建议取消「保留配置」，尤其是从稳定版迁移到 Snapshot 时。取消后，管理地址、密码和 Wi-Fi 将恢复为[默认设置](README.md#默认设置)。
+4. 校验通过再确认，等待自动重启，期间不要断电。
 
 ---
 

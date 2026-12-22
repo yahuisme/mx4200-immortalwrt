@@ -18,6 +18,7 @@ jobs:
     name: Firmware
     runs-on: ubuntu-24.04-arm
     env:
+      BUILDER_IMAGE: mx4200-builder:local
       DK_OPENWRT: /bld/openwrt
       DK_BIN: /bld/openwrt_bin
       DK_USER: /bld/user
@@ -38,15 +39,18 @@ jobs:
       continue-on-error: true
       uses: actions/cache/restore@v6
       with: {path: dlarchive, key: 'dl-v1-mx4200-arm64.${{ github.run_id }}.${{ github.run_attempt }}', restore-keys: 'dl-v1-mx4200-arm64.'}
-    - name: Extract rolling caches
+    - name: Build container image and extract rolling caches
       id: dl_restore
       run: |
-        # Independent trees; only the download result feeds the next step.
+        # The Docker context contains neither cache. Join all workers before mounting either tree.
+        docker build --platform linux/arm64 -t "$BUILDER_IMAGE" docker &
+        image_pid=$!
         python3 scripts/cache_recovery.py restore ccache ghcache ccarchive unused --restored '${{ steps.gh.outputs.cache-matched-key }}' --outcome '${{ steps.gh.outcome }}' &
         cc_pid=$!
         status=0
         python3 scripts/cache_recovery.py restore dl dlcache dlarchive unused --restored '${{ steps.dl.outputs.cache-matched-key }}' --outcome '${{ steps.dl.outcome }}' >> "$GITHUB_OUTPUT" || status=$?
-        wait "$cc_pid"
+        wait "$cc_pid" || status=$?
+        wait "$image_pid" || status=$?
         exit "$status"
     - name: Prepare build environment
       id: environment
@@ -59,9 +63,7 @@ jobs:
         sudo python3 scripts/dlcache.py prepare dlcache "$RUNNER_TEMP/dlcache-before.json" --restored "${RESTORED_DL_KEY:-}" >> "$GITHUB_OUTPUT"
         [ -f "user/default/config.diff" ] || { echo "::error::config.diff not found"; exit 1; }
 
-        IMAGE=mx4200-builder:local
-        docker build --platform linux/arm64 -t "$IMAGE" docker
-        IMAGE_ID=$(docker image inspect --format "{{.Id}}" "$IMAGE")
+        IMAGE_ID=$(docker image inspect --format "{{.Id}}" "$BUILDER_IMAGE")
         [[ "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]
         echo "IMAGE_ID=$IMAGE_ID" >> "$GITHUB_ENV"
         docker run -d --init --name DK -v "$PWD/build-record:/build-record" -v "$PWD/user:$DK_USER:ro" -v "$PWD/openwrt_bin:$DK_BIN" -v "$PWD/ghcache:/ghcache" -v "$PWD/scripts:/cache-scripts:ro" -v "$PWD/docker:/builder-context:ro" -v "$PWD/tcarchive:/tcarchive" -v "$PWD/tbarchive:/tbarchive" -v "$PWD/ccarchive:/ccarchive" -v "$PWD/dlarchive:/dlarchive" -v "$PWD/dlcache:/dlcache" "$IMAGE_ID" sleep infinity
@@ -94,6 +96,7 @@ jobs:
           # Native getver uses the full history and the branch upstream.
           FETCH_ARGS=(--no-tags)
           if [ "$(git rev-parse --is-shallow-repository)" = true ]; then FETCH_ARGS+=(--unshallow); fi
+          started=$SECONDS
           git fetch "${FETCH_ARGS[@]}" origin "+$SOURCE_REF:refs/remotes/origin/master"
           git checkout -f -B master refs/remotes/origin/master
           git branch --set-upstream-to=origin/master master
@@ -103,6 +106,7 @@ jobs:
           printf "%s\n" "$SOURCE_SHA" > /build-record/source-sha.txt
           # Remove ALL builder-preseeded patches, feeds, overlays and ABI files.
           git clean -ffdx
+          echo "Source timing: checkout=$((SECONDS - started))s"
           SOURCE_REV=$(./scripts/getver.sh)
           [[ "$SOURCE_REV" =~ ^r[1-9][0-9]*-[0-9a-f]+$ ]] || { echo "::error::Invalid official revision: $SOURCE_REV"; exit 1; }
           printf "%s\n" "$SOURCE_REV" > /build-record/source-revision.txt
@@ -111,8 +115,12 @@ jobs:
           ln -sT /dlcache dl
           # The official Snapshot does not publish an APK index for this unused feed.
           sed -E "/^[[:space:]]*src-[^[:space:]]+[[:space:]]+video([[:space:]]|$)/d" feeds.conf.default > feeds.conf
+          started=$SECONDS
           ./scripts/feeds update -a >/dev/null || { echo "::error::feeds update failed"; exit 1; }
+          echo "Source timing: feeds-update=$((SECONDS - started))s"
+          started=$SECONDS
           ./scripts/feeds install -a >/dev/null || { echo "::error::feeds install failed"; exit 1; }
+          echo "Source timing: feeds-install=$((SECONDS - started))s"
           cp $DK_PROFILE/config.diff .config
           echo "CONFIG_CCACHE_DIR=\"/ghcache\"" >> .config
           cp -r "$DK_PROFILE/files/" .
@@ -129,7 +137,9 @@ jobs:
             revision=$(git -C "$feed" rev-parse --verify HEAD)
             printf "Feed %s: %s\n" "${feed##*/}" "$revision"
           done
+          started=$SECONDS
           make defconfig
+          echo "Source timing: defconfig=$((SECONDS - started))s"
           python3 /cache-scripts/check_defaults.py .config tmp/.packageinfo "$DK_PROFILE/config.diff"
           # Host LLVM is optional upstream; this lean image does not provide it.
           if grep -qx CONFIG_USE_LLVM_HOST=y .config; then
@@ -266,7 +276,11 @@ jobs:
           trap "$CCACHE -d /ghcache -sz ||:" EXIT
           started=$SECONDS
           status=0
+          command python3 /cache-scripts/build_timing.py "$$" &
+          sampler=$!
           make -j"$workers" || make -j1 V=s || status=$?
+          kill "$sampler" 2>/dev/null || :
+          wait "$sampler" || :
           printf "Build timing: world=%ss status=%s\n" "$((SECONDS - started))" "$status"
           exit "$status"
         '

@@ -11,6 +11,22 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class BuildTimingTests(unittest.TestCase):
+    def test_only_native_timers_are_sampled(self):
+        from scripts.build_timing import timers
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            native = b'/usr/bin/perl\0/bld/openwrt/scripts/time.pl\0time: '
+            for pid, cmd in enumerate((native + b'package/sing-box-tiny/compile\0make',
+                                       native + b'target/linux/install\0make',
+                                       native + b'feeds/packages/lang/golang/host-compile\0make',
+                                       native + b'package/other/download\0make',
+                                       b'bash\0-c\0' + native + b'package/false/compile\0',
+                                       native + b'pkg/invalid\n/compile\0')):
+                (root / str(pid)).mkdir()
+                (root / str(pid) / 'cmdline').write_bytes(cmd)
+            self.assertEqual(set(timers(root)), {'package/sing-box-tiny/compile', 'target/linux/install',
+                                                 'feeds/packages/lang/golang/host-compile'})
+
     def test_timing_covers_bootstrap_world_and_failures(self):
         workflow = yaml.safe_load((ROOT / '.github/workflows/MX4200.yml').read_text())
         item = next(s for s in workflow['jobs']['build']['steps']

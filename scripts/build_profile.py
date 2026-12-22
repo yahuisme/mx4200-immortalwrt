@@ -14,42 +14,32 @@ def load(profile=None):
     if not (profile / 'build.json').is_file() and os.environ.get('DK_PROFILE'):
         profile = Path(os.environ['DK_PROFILE'])
     data = json.loads((profile / 'build.json').read_text())
-    if data['system'] not in ('openwrt', 'immortalwrt') or data['device'] not in ('W1700K', 'MX4200'):
-        raise ValueError('unsupported build system/device')
-    if not re.fullmatch(r'[a-z0-9_]+/[a-z0-9_]+', data['target']):
-        raise ValueError('invalid target')
-    if not data['images'] or len(set(data['images'])) != len(data['images']):
-        raise ValueError('missing or duplicate release images')
-    for name in data['images']:
-        if Path(name).name != name or not name.startswith(data['system'] + '-'):
-            raise ValueError('invalid release image name')
-    if set(data['cache_prefix']) != {'tc', 'cc', 'dl'} or any(not v for v in data['cache_prefix'].values()):
-        raise ValueError('incomplete cache namespaces')
-    external = data.get('external_images', [])
-    official_name = f"{data['system']}-{data['target'].replace('/', '-')}-linksys_homewrk-initramfs-uImage.itb"
-    if external and (external != [official_name] or official_name not in data['images']):
+    if (data['system'], data['device'], data['target']) != ('immortalwrt', 'MX4200', 'qualcommax/ipq807x'):
+        raise ValueError('unsupported firmware profile')
+    prefixes = data['cache_prefix']
+    if set(prefixes) != {'tc', 'tb', 'cc', 'dl'} or any(
+            not re.fullmatch(kind + r'-v[0-9]+-mx4200-arm64' + ('-' if kind in ('tc', 'tb') else '[.]'), prefix)
+            for kind, prefix in prefixes.items()):
+        raise ValueError('invalid cache namespaces')
+    stem = f"{data['system']}-{data['target'].replace('/', '-')}-linksys_"
+    official = stem + 'homewrk-initramfs-uImage.itb'
+    if data['external_images'] != [official]:
         raise ValueError('invalid external firmware attachment')
-    if 'release_groups' in data:
-        names, boards = [], []
-        for key, group in data['release_groups'].items():
-            if not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', key):
-                raise ValueError('invalid release group')
-            if not re.fullmatch(r'[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*', group['device']):
-                raise ValueError('invalid release device')
-            profiles, images = group['profiles'], group['images']
-            if not profiles or not images or any(not re.fullmatch(r'linksys_[a-z0-9]+', p) for p in profiles):
-                raise ValueError('invalid release profiles/images')
-            # Each native profile supplies exactly its own factory/sysupgrade pair.
-            expected = {f"{data['system']}-{data['target'].replace('/', '-')}-{board}-squashfs-{kind}.{extension}"
-                        for board in profiles for kind, extension in
-                        (('factory', 'ubi' if board == 'linksys_homewrk' else 'bin'), ('sysupgrade', 'bin'))}
-            if 'linksys_homewrk' in profiles:
-                expected.add(f"{data['system']}-{data['target'].replace('/', '-')}-linksys_homewrk-initramfs-uImage.itb")
-            if len(images) != len(expected) or set(images) != expected:
-                raise ValueError('release images differ from native profiles')
-            names.extend(images)
-            boards.extend(profiles)
-        if (len(names) != len(set(names)) or set(names) != set(data['images'])
-                or len(boards) != len(set(boards))):
-            raise ValueError('release groups must partition images and profiles')
+    groups = data['release_groups']
+    if set(groups) != {'mx4200', 'mx4300-homewrk'}:
+        raise ValueError('invalid release groups')
+    names = []
+    for key, models in [('mx4200', ('mx4200v1', 'mx4200v2')), ('mx4300-homewrk', ('mx4300', 'homewrk'))]:
+        group = groups[key]
+        if group['device'] != key.split('-')[0].upper() or group['profiles'] != ['linksys_' + m for m in models]:
+            raise ValueError('invalid release device or profiles')
+        expected = [stem + model + '-squashfs-' + suffix for model in models
+                    for suffix in ('factory.ubi' if model == 'homewrk' else 'factory.bin', 'sysupgrade.bin')]
+        if 'homewrk' in models:
+            expected.append(official)
+        if not isinstance(group['images'], list) or sorted(group['images']) != sorted(expected):
+            raise ValueError('release images differ from native profiles')
+        names.extend(expected)
+    if not isinstance(data['images'], list) or sorted(data['images']) != sorted(names):
+        raise ValueError('release groups must partition images')
     return data

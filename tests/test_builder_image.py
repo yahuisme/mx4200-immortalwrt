@@ -9,9 +9,10 @@ from unittest.mock import patch
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-STEPS = yaml.safe_load((ROOT / '.github/workflows/MX4200.yml').read_text())['jobs']['build']['steps']
+JOB = yaml.safe_load((ROOT / '.github/workflows/MX4200.yml').read_text())['jobs']['build']
+STEPS = JOB['steps']
 BLOCK = next(s['run'] for s in STEPS if s.get('name') == 'Prepare build environment')
-BLOCK = BLOCK[BLOCK.index('IMAGE='):BLOCK.index('install -m 755')]
+BLOCK = BLOCK[BLOCK.index('IMAGE_ID='):BLOCK.index('install -m 755')]
 IMAGE_ID = 'sha256:' + 'b' * 64
 FINGERPRINT = 'c' * 64
 spec = importlib.util.spec_from_file_location('builder', ROOT / 'scripts/builder_fingerprint.py')
@@ -22,18 +23,17 @@ spec.loader.exec_module(builder)
 
 class BuilderImageTests(unittest.TestCase):
     def test_selection_and_failure_boundaries(self):
-        for phase in ('', 'build', 'image', 'bad_id', 'run', 'exec', 'bad_fingerprint'):
+        for phase in ('', 'image', 'bad_id', 'run', 'exec', 'bad_fingerprint'):
             with self.subTest(phase=phase), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 env = dict(os.environ, LOG=str(base / 'calls'), GITHUB_ENV=str(base / 'env'),
                            FAIL=phase, EXPECTED_ID=IMAGE_ID, FP=FINGERPRINT,
-                           DK_USER='/bld/user', DK_BIN='/bld/openwrt_bin')
+                           BUILDER_IMAGE=JOB['env']['BUILDER_IMAGE'], DK_USER='/bld/user', DK_BIN='/bld/openwrt_bin')
                 stub = '''
                 docker() {
                   printf '%s\\n' "$*" >> "$LOG"
                   [ "$1" != "$FAIL" ] || return 19
                   case "$1" in
-                    build) [ "${@: -1}" = docker ];;
                     image) if [ "$FAIL" = bad_id ]; then echo bad; else echo "$EXPECTED_ID"; fi;;
                     run) [ "$2:$3" = '-d:--init' ] && [ "${*: -3}" = "$EXPECTED_ID sleep infinity" ];;
                     exec) if [ "$FAIL" = bad_fingerprint ]; then echo bad; else echo "$FP"; fi;;
@@ -46,13 +46,13 @@ class BuilderImageTests(unittest.TestCase):
                 calls = (base / 'calls').read_text()
                 self.assertEqual(result.returncode == 0, not phase, result.stderr)
                 if not phase:
-                    self.assertIn('build --platform linux/arm64 -t mx4200-builder:local docker', calls)
+                    self.assertIn('image inspect --format {{.Id}} mx4200-builder:local', calls)
                     self.assertIn(IMAGE_ID + ' sleep infinity', calls)
                     self.assertIn('run -d --init --name DK', calls)
                     self.assertNotIn('run -dt', calls)
                     self.assertEqual((base / 'env').read_text(),
                                      f'IMAGE_ID={IMAGE_ID}\nBUILDER_FINGERPRINT={FINGERPRINT}\n')
-                elif phase in ('build', 'image', 'bad_id'):
+                elif phase in ('image', 'bad_id'):
                     self.assertNotIn('run -d', calls)
                 else:
                     self.assertNotIn('BUILDER_FINGERPRINT=', (base / 'env').read_text())

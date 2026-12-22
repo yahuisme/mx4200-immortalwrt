@@ -1,6 +1,6 @@
 # MX4200 / MX4300 / HomeWRK ImmortalWrt
 
-基于 [ImmortalWrt 官方 Snapshot 源码](https://github.com/immortalwrt/immortalwrt/tree/master)，支持 Linksys MX4200v1/v2、MX4300 和 HomeWRK。
+正式固件基于 [ImmortalWrt 官方 Snapshot 源码](https://github.com/immortalwrt/immortalwrt/tree/master)，支持 Linksys MX4200v1/v2、MX4300 和 HomeWRK。
 
 ## 固件下载
 
@@ -11,9 +11,9 @@ MX4200v1/v2 在 **MX4200** 发布组，MX4300 和 HomeWRK 在 **MX4300** 发布�
 | 文件名后缀 | 用途 |
 | --- | --- |
 | `factory.bin` | MX4200v1/v2、MX4300 从原厂后台首次刷入 |
-| `factory.ubi` | HomeWRK 专用 UBI 镜像；按教程安装无需下载 |
+| `factory.ubi` | HomeWRK 专用 UBI 镜像，不用于 LuCI，按教程安装无需下载 |
 | `sysupgrade.bin` | LuCI 安装正式固件或日常升级 |
-| `initramfs-uImage.itb` | HomeWRK 的官方稳定版临时系统，原样发布，可通过 [U 盘或 TFTP](linksys-first-flash.md#3-homewrk-安装)加载到内存 |
+| `initramfs-uImage.itb` | HomeWRK 临时系统（官方稳定版原始镜像），通过 [U 盘或 TFTP](linksys-first-flash.md#3-homewrk-安装)启动 |
 
 ## 功能与应用
 

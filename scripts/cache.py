@@ -27,7 +27,8 @@ except ImportError:
     except ImportError:
         from build_profile import load
 
-BOARD, SUBTARGET = load(Path(__file__).resolve().parents[1] / 'user/default')["target"].split("/")
+PROFILE = load(Path(__file__).resolve().parents[1] / 'user/default')
+BOARD, SUBTARGET = PROFILE['target'].split("/")
 EPOCH = 946684800
 INPUTS = ('tools', 'toolchain', 'include', 'scripts', 'config', 'target/linux/generic', 'target/linux/' + BOARD,
           'rules.mk', 'Makefile', 'Config.in', '.config')

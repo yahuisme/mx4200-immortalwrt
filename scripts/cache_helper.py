@@ -13,18 +13,18 @@ import sys
 import time
 
 try:
-    from .build_profile import load
+    from . import bootstrap_cache, cache
 except ImportError:
     try:
-        from scripts.build_profile import load
+        from scripts import bootstrap_cache, cache
     except ImportError:
-        from build_profile import load
+        import bootstrap_cache, cache
 
-PROFILE = load(Path(__file__).resolve().parents[1] / 'user/default')
-SLOTS = {PROFILE['cache_prefix'][kind]: limit for kind, limit in
-         [('tc', 2_000_000_000), ('cc', 3_000_000_000), ('dl', 3_600_000_000)]}
-# Independent early bootstrap; keep the existing profile and cache keys intact.
-SLOTS['tb-v1-mx4200-arm64-'] = 1_000_000_000
+# Admit against the packers' caps, then check the live repository budget separately.
+PROFILE = cache.PROFILE
+PREFIX = PROFILE['cache_prefix']
+SLOTS = {PREFIX['tc']: cache.LIMITS['toolchain'], PREFIX['tb']: bootstrap_cache.LIMIT,
+         PREFIX['cc']: cache.LIMITS['ccache'], PREFIX['dl']: cache.LIMITS['dl']}
 PREFIXES = sorted(SLOTS, key=len, reverse=True)
 BUDGET = 10_000_000_000
 HEADROOM = 64 * 1024 * 1024

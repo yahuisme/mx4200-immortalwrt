@@ -24,11 +24,9 @@ class SharedProfileTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             data = helper.load()
         board, subtarget = data['target'].split('/')
-        expected = ([f"{data['system']}-airoha-an7581-gemtek_w1700k-ubi-squashfs-sysupgrade.itb"]
-                    if data['device'] == 'W1700K' else
-                    [f"immortalwrt-qualcommax-ipq807x-linksys_mx4200{version}-squashfs-{kind}.bin"
-                     for version in ('v1', 'v2') for kind in ('factory', 'sysupgrade')])
-        self.assertEqual(data.get('release_groups', {}).get('mx4200', data)['images'], expected)
+        expected = [f"immortalwrt-qualcommax-ipq807x-linksys_mx4200{version}-squashfs-{kind}.bin"
+                    for version in ('v1', 'v2') for kind in ('factory', 'sysupgrade')]
+        self.assertEqual(data['release_groups']['mx4200']['images'], expected)
         workflow = next((ROOT / '.github/workflows').glob('*'))
         text = workflow.read_text()
         for prefix in data['cache_prefix'].values():
@@ -41,7 +39,7 @@ class SharedProfileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {}, clear=True):
             profile = Path(directory)
             data = json.loads((ROOT / 'user/default/build.json').read_text())
-            data['device'] = 'MX4200' if data['device'] == 'W1700K' else 'W1700K'
+            data['retired_cache_prefix'] = ['old-']
             (profile / 'build.json').write_text(json.dumps(data))
             self.assertEqual(helper.load(profile), data)
 
@@ -51,10 +49,13 @@ class SharedProfileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, DK_PROFILE=directory):
             path = Path(directory) / 'build.json'
             with self.assertRaises(OSError): helper.load()
-            for field, value in [('system', 'other'), ('device', 'other'),
+            for field, value in [('system', 'other'), ('device', 'W1700K'), ('system', 'openwrt'),
+                                 ('target', 'airoha/an7581'), ('external_images', []), ('release_groups', {}),
+                                 ('cache_prefix', dict(data['cache_prefix'], tb=data['cache_prefix']['tc'])),
                                  ('target', '../outside'), ('images', []),
                                  ('images', [data['images'][0]] * 2),
-                                 ('images', ['../outside']), ('cache_prefix', {})]:
+                                 ('images', ['../outside']), ('images', dict.fromkeys(data['images'])),
+                                 ('cache_prefix', {})]:
                 with self.subTest(field=field, value=value):
                     invalid = copy.deepcopy(data)
                     invalid[field] = value

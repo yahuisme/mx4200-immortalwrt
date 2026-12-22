@@ -114,7 +114,7 @@ def check_save(prefix, key, state):
     ok = False
     if state == 'miss':
         try:
-            if prefix not in ('tc-v1-mx4200-arm64-', 'tb-v1-mx4200-arm64-'):
+            if prefix not in (cache_helper.PREFIX['tc'], cache_helper.PREFIX['tb']):
                 raise ValueError('expected an exact cache tier')
             ref = cache_helper.validate(prefix, key)
             # The action can report a transport error as a miss. Inventory

@@ -15,6 +15,7 @@
   ],
   "cache_prefix": {
     "tc": "tc-v1-mx4200-arm64-",
+    "tb": "tb-v1-mx4200-arm64-",
     "cc": "cc-v1-mx4200-arm64.",
     "dl": "dl-v1-mx4200-arm64."
   },

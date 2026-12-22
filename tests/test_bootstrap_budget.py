@@ -114,7 +114,7 @@ class BootstrapBudgetTests(unittest.TestCase):
 
     def test_measured_snapshots_bootstrap_first_generation_and_replacement(self):
         fixture = json.loads((safety.ROOT / 'tests/fixtures/download-cache-inventory.json').read_text())
-        self.assertEqual(h.PROFILE['cache_prefix'], {'tc': TC, 'cc': CC, 'dl': DL})
+        self.assertEqual(h.PROFILE['cache_prefix'], {'tc': TC, 'cc': CC, 'dl': DL, 'tb': TB})
         self.assertEqual(h.SLOTS, {TC: 2_000_000_000, CC: 3_000_000_000,
                                    DL: 3_600_000_000, TB: 1_000_000_000})
         self.assertEqual(h.BUDGET, 10_000_000_000)

@@ -227,7 +227,7 @@ else: sys.exit(99)
         by_id = {s['id']: s for s in steps if 'id' in s}
         for tier in ('gh', 'dl', 'tc', 'tb'):
             self.assertTrue(by_id[tier].get('continue-on-error'), tier)
-        for name in ('Extract rolling caches', 'Extract toolchain cache', 'Extract compiler bootstrap'):
+        for name in ('Build container image and extract rolling caches', 'Extract toolchain cache', 'Extract compiler bootstrap'):
             step = next(s for s in steps if s['name'] == name)
             self.assertIn('cache_recovery.py restore', step['run'])
         self.assertIn('steps.tc_restore.outputs.hit', by_id['tb_inputs']['if'])
@@ -241,25 +241,34 @@ else: sys.exit(99)
     def test_rolling_extraction_joins_both_workers_and_only_exports_download(self):
         from test_cache_workflow import render, step
         block = render(step('dl_restore')['run'], {})
-        # Each worker needs the other one to start before it can finish.
+        self.assertIn('docker build', block)
+        # Docker and both extractors must overlap. No wall-clock assumptions.
         stub = """
+        docker() {
+            [ "$*" = 'build --platform linux/arm64 -t mx4200-builder:local docker' ] || return 99
+            read -r < builder
+            touch image
+            [ "$FAIL" != image ] || return 17
+        }
         python3() {
             touch "$3"
-            if [ "$3" = ccache ]; then read -r < sync; else echo ready > sync; fi
+            if [ "$3" = ccache ]; then read -r < sync; else echo ready > builder; echo ready > sync; fi
             echo "matched-key=$3"
             [ "$FAIL" != "$3" ] || return 17
         }
         """
-        for fail in ('', 'ccache', 'dl'):
+        for fail in ('', 'ccache', 'dl', 'image'):
             with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 os.mkfifo(base / 'sync')
+                os.mkfifo(base / 'builder')
                 output = base / 'output'
                 result = subprocess.run(['bash', '-e', '-c', stub + block], cwd=base,
-                                        env=dict(os.environ, FAIL=fail, GITHUB_OUTPUT=str(output)),
+                                        env=dict(os.environ, FAIL=fail, GITHUB_OUTPUT=str(output),
+                                                 BUILDER_IMAGE='mx4200-builder:local'),
                                         capture_output=True, text=True, timeout=5)
                 self.assertEqual(result.returncode, 17 if fail else 0, result.stderr)
-                self.assertTrue(all((base / kind).exists() for kind in ('ccache', 'dl')))
+                self.assertTrue(all((base / kind).exists() for kind in ('ccache', 'dl', 'image')))
                 if not fail:
                     self.assertEqual(output.read_text(), 'matched-key=dl\n')
 
@@ -267,7 +276,7 @@ else: sys.exit(99)
         import yaml
         from test_cache_workflow import render, render_env
         steps = yaml.safe_load((REPO / '.github/workflows/MX4200.yml').read_text())['jobs']['build']['steps']
-        for kind, name in (('dl', 'Extract rolling caches'),
+        for kind, name in (('dl', 'Build container image and extract rolling caches'),
                            ('toolchain', 'Extract toolchain cache'), ('bootstrap', 'Extract compiler bootstrap')):
             with self.subTest(kind=kind):
                 destination = {'ccache': 'ghcache', 'dl': 'dlcache', 'toolchain': 'source', 'bootstrap': 'source'}[kind]
@@ -292,7 +301,7 @@ else: sys.exit(99)
                 block = block.replace('python3 scripts/cache_recovery.py', 'python3 ' + str(SCRIPT))
                 block = block.replace('/' + cachedir, str(archive))
                 # Only relocate container/checkout paths; execute the real CLI/tar.
-                prefix = 'docker_exec() { shift; "$@"; };\n'
+                prefix = 'docker() { :; }; docker_exec() { shift; "$@"; };\n'
                 env = dict(os.environ, **render_env(item, values), DK_OPENWRT=str(root),
                            DK_PROFILE='/bld/user/default', GITHUB_OUTPUT=str(output))
                 result = subprocess.run(['bash', '-e', '-c', prefix + block], cwd=self.base,

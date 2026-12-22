@@ -22,7 +22,6 @@ docker() {
         image) printf 'sha256:%064d\n' 1;;
         exec) printf '%064d\n' 2;;
         run) [[ "${*: -3}" = "sha256:$(printf '%064d' 1) sleep infinity" ]];;
-        build) :;;
         *) return 99;;
     esac
 }
@@ -58,7 +57,7 @@ class WorkflowMergeTests(unittest.TestCase):
             self.assertIn(step(name), STEPS)
 
     def test_complete_environment_success_and_early_failures(self):
-        expected = ['snapshot', 'build', 'image', 'run', 'exec', 'install']
+        expected = ['snapshot', 'image', 'run', 'exec', 'install']
         for fail in ['', *expected, 'missing-config']:
             with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
