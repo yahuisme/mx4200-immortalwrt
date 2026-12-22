@@ -58,6 +58,7 @@ class BootstrapTests(unittest.TestCase):
     def test_mx_reviewed_lock_is_post_custom_not_bare_sibling_source(self):
         m = self.module()
         self.assertEqual(m.REVIEWED, {
+            'd9873ec685c9a773f578c63d6e0af8a7497076f92c80017282c693d360aaa577',
             '5e09e8d00cbee466260d9391bab5d5f38a41ed7a439e553a9ee49a517deb435f',
             'f9f1cf3f890f21211a0cf1a0dfee0f8ba15cc252788d31c86e887e0bd6090db0',
             'a6008400054b94165035f5a07888725ef3505818f63f5ad07db380214de04f4e'})
@@ -289,6 +290,7 @@ class BootstrapTests(unittest.TestCase):
         m = self.module()
         self.artifacts()
         self.prereq_scripts()
+        shutil.copy2(self.root / 'scripts/noop.sh', self.root / 'scripts/config.rpath')
         (self.root / 'scripts/other.sh').write_text('#!/bin/sh\nexit 0\n')
         (self.root / 'scripts/other.sh').chmod(0o755)
         self.cache.mkdir()
@@ -299,6 +301,8 @@ class BootstrapTests(unittest.TestCase):
                 ('staging_dir/host/bin/xxd', 'scripts/other.sh', tarfile.SYMTYPE),
                 ('staging_dir/host/bin/other', 'scripts/xxdi.pl', tarfile.SYMTYPE),
                 ('build_dir/host/xxd', 'scripts/xxdi.pl', tarfile.SYMTYPE),
+                ('build_dir/host/gmp/config.rpath', 'scripts/config.rpath', tarfile.SYMTYPE),
+                ('build_dir/host/link', 'build_dir/toolchain-arm/lib', tarfile.SYMTYPE),
                 ('staging_dir/host/xxd', 'scripts/xxdi.pl', tarfile.SYMTYPE),
                 ('staging_dir/host/bin/xxd', 'scripts/../scripts/xxdi.pl', tarfile.SYMTYPE),
                 ('staging_dir/host/bin/xxd', '../../../scripts/xxdi.pl', tarfile.SYMTYPE),
@@ -474,6 +478,8 @@ class BootstrapTests(unittest.TestCase):
         m = self.module()
         a = m.key(self.root, 'builder', 'tc')
         self.assertNotEqual(a, m.key(self.root, 'builder-two', 'tc'))
+        with patch.object(m.toolchain_archive, 'policy_bytes', return_value=b'changed'):
+            self.assertNotEqual(a, m.key(self.root, 'builder', 'tc'))
         with patch.dict(os.environ, {'LANG': 'different'}):
             self.assertNotEqual(a, m.key(self.root, 'builder', 'tc'))
         old = os.uname()

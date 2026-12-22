@@ -1,4 +1,4 @@
-"""Exact TC member-graph policy, adapted from bootstrap's reviewed validator."""
+"""Shared member-graph validation for toolchain and host-only bootstrap caches."""
 from contextlib import contextmanager
 import gzip
 import os
@@ -20,9 +20,9 @@ def candidate(directory):
 
 
 @contextmanager
-def headers(archive):
+def headers(archive, host_only):
     # tarfile stops at the tar end marker, before codec integrity checks may run.
-    if archive.name == LEGACY:
+    if host_only or archive.name == LEGACY:
         with gzip.GzipFile(archive, 'rb') as stream:
             with tarfile.open(fileobj=stream, mode='r:') as tf:
                 yield tf
@@ -62,10 +62,10 @@ def policy_bytes():
     return Path(__file__).read_bytes()
 
 
-def allowed(path):
+def allowed(path, host_only):
     parts = path.split('/')
     return (len(parts) >= 2 and parts[0] in ('build_dir', 'staging_dir')
-            and (parts[1] == 'host' or parts[1].startswith('toolchain-')
+            and (parts[1] == 'host' or not host_only and parts[1].startswith('toolchain-')
                  and len(parts[1]) > len('toolchain-')))
 
 
@@ -83,23 +83,24 @@ def validate_roots(roots):
                          f'staging_dir={sorted(staging.keys() - {"host"})}')
 
 
-def _link_target(name, entry, root):
+def _link_target(name, entry, root, host_only):
     target = Path(entry.linkname)
     if entry.islnk():
         resolved = Path(os.path.normpath(root / target))
-        if not resolved.is_relative_to(root) or not allowed(resolved.relative_to(root).as_posix()):
+        if not resolved.is_relative_to(root) or not allowed(resolved.relative_to(root).as_posix(), host_only):
             raise ValueError('archive hardlink escapes host pair: ' + name)
         return resolved
     if target.is_absolute():
         target = Path(os.path.normpath(target))
         if target.is_relative_to(root):
-            if not allowed(target.relative_to(root).as_posix()):
+            if not allowed(target.relative_to(root).as_posix(), host_only):
                 # Official prereq links only: scripts/ is already hashed with its
                 # permissions by inventory(). Never admit arbitrary TOPDIR links.
                 script = {'staging_dir/host/bin/xxd': 'scripts/xxdi.pl',
                           'staging_dir/host/bin/ldconfig': 'scripts/noop.sh'}.get(name)
                 # Native autoreconf supplies this input to host build trees.
-                if (name.startswith('build_dir/host/') and len(Path(name).parts) >= 4
+                if (not host_only and name.startswith('build_dir/host/')
+                        and len(Path(name).parts) >= 4
                         and Path(name).name == 'config.rpath'):
                     script = 'scripts/config.rpath'
                 if script is None or entry.linkname != str(root / script):
@@ -129,12 +130,12 @@ def _link_target(name, entry, root):
             raise ValueError('archive system tool link is not executable: ' + name)
         return target
     resolved = Path(os.path.normpath(root / Path(name).parent / target))
-    if not resolved.is_relative_to(root) or not allowed(resolved.relative_to(root).as_posix()):
+    if not resolved.is_relative_to(root) or not allowed(resolved.relative_to(root).as_posix(), host_only):
         raise ValueError('archive link escapes host pair: ' + name)
     return resolved
 
 
-def _link_chain(resolved, members, root, seen):
+def _link_chain(resolved, members, root, seen, host_only):
     if not resolved.is_relative_to(root):
         return
     relative = resolved.relative_to(root)
@@ -144,16 +145,16 @@ def _link_chain(resolved, members, root, seen):
     if relative.as_posix() in seen:
         raise ValueError('archive link cycle')
     seen.add(relative.as_posix())
-    _link_chain(_link_target(relative.as_posix(), item, root), members, root, seen)
+    _link_chain(_link_target(relative.as_posix(), item, root, host_only), members, root, seen, host_only)
 
 
-def validate_archive(archive, root):
+def validate_archive(archive, root, *, host_only=False):
     """Validate all headers before extraction; never follow archive link parents."""
     members = {}
-    with headers(archive) as tf:
+    with headers(archive, host_only) as tf:
         for entry in tf:
             name = entry.name.rstrip('/')
-            if (not allowed(name)
+            if (not allowed(name, host_only)
                     or any(part in ('', '.', '..') for part in name.split('/'))
                     or name in members):
                 raise ValueError('unsafe/duplicate archive path: ' + name)
@@ -189,9 +190,13 @@ def validate_archive(archive, root):
                     linked = members.get(prefix.as_posix())
                     if linked and (linked.issym() or linked.islnk()):
                         raise ValueError('archive link target traverses another link')
-            target = _link_target(name, entry, root)
-            _link_chain(target, members, root, {name})
+            target = _link_target(name, entry, root, host_only)
+            _link_chain(target, members, root, {name}, host_only)
             if entry.islnk() and (target.relative_to(root).as_posix() not in members
                                   or not members[target.relative_to(root).as_posix()].isfile()):
                 raise ValueError('invalid archive hardlink')
-    validate_roots(roots)
+    if host_only:
+        if not all(side.get('host') for side in roots.values()):
+            raise ValueError('incomplete host artifact pair')
+    else:
+        validate_roots(roots)

@@ -38,12 +38,16 @@ jobs:
       continue-on-error: true
       uses: actions/cache/restore@v6
       with: {path: dlarchive, key: 'dl-v1-mx4200-arm64.${{ github.run_id }}.${{ github.run_attempt }}', restore-keys: 'dl-v1-mx4200-arm64.'}
-    - name: Extract compiler cache
-      id: cc_restore
-      run: python3 scripts/cache_recovery.py restore ccache ghcache ccarchive unused --restored '${{ steps.gh.outputs.cache-matched-key }}' --outcome '${{ steps.gh.outcome }}' >> "$GITHUB_OUTPUT"
-    - name: Extract download cache
+    - name: Extract rolling caches
       id: dl_restore
-      run: python3 scripts/cache_recovery.py restore dl dlcache dlarchive unused --restored '${{ steps.dl.outputs.cache-matched-key }}' --outcome '${{ steps.dl.outcome }}' >> "$GITHUB_OUTPUT"
+      run: |
+        # Independent trees; only the download result feeds the next step.
+        python3 scripts/cache_recovery.py restore ccache ghcache ccarchive unused --restored '${{ steps.gh.outputs.cache-matched-key }}' --outcome '${{ steps.gh.outcome }}' &
+        cc_pid=$!
+        status=0
+        python3 scripts/cache_recovery.py restore dl dlcache dlarchive unused --restored '${{ steps.dl.outputs.cache-matched-key }}' --outcome '${{ steps.dl.outcome }}' >> "$GITHUB_OUTPUT" || status=$?
+        wait "$cc_pid"
+        exit "$status"
     - name: Prepare build environment
       id: environment
       env:
@@ -325,7 +329,7 @@ jobs:
         - 首次安装：$INSTALL
         - 日常升级：在 LuCI 刷入对应机型和硬件版本的 \`sysupgrade.bin\`。
 
-        [刷机教程与默认设置](https://github.com/yahuisme/mx4200-immortalwrt#固件下载)
+        [首次刷机](https://github.com/yahuisme/mx4200-immortalwrt/blob/main/linksys-first-flash.md) · [默认设置](https://github.com/yahuisme/mx4200-immortalwrt#默认设置)
         EOF
         done
         printf '%s\n%s\n' "$CHECKOUT_SHA" "$native_hashes" > "$RUNNER_TEMP/staged-native.txt"

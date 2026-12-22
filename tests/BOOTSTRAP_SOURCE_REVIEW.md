@@ -219,6 +219,21 @@ The preceding cold CI build measured bootstrap 544 seconds and a 206658558-byte
 compressed snapshot. Those observations are not a measured warm restore or a
 promised saving; changed-source hosted reuse still needs a matching CI run.
 
+## Snapshot `78eb1c4aeb24ef3f48676a682255beb7fa31bc8b`
+
+Post-custom inventory: `d9873ec685c9a773f578c63d6e0af8a7497076f92c80017282c693d360aaa577`.
+Replayed `custom.sh` with run 50791181900's LuCI and custom sources, keeping
+production makefile paths and the upstream mirror list. The inventory matches
+an independent preparation of the locked inputs. With that run's final config,
+a recipe-free `make -rR -qp` query of the expanded tools edges gives the same
+16 early producers as `4765b657`. CMake's new explicit xz/zlib paths use those
+host dependencies. Tool versions and patches remain locked. The compiler check
+in rules.mk is for later ccache use, not a new bootstrap compiler input.
+The extended module scan, APK manifests and rootfs changes do not add early
+producers. The same non-SDK, non-Rust and inherited environment limits apply.
+Both exact keys now include the shared archive policy. Only full toolchain
+archives allow toolchain roots and the native autoreconf config.rpath link.
+
 ## Prepared-source test usage (current and historical inventories)
 
 The historical review above is not an authorization for a new post-custom

@@ -1,13 +1,13 @@
 # Linksys MX4200 / MX4300 / HomeWRK 首次刷机与升级
 
 - **MX4200 / MX4300**：原厂后台刷 `factory.bin`，再用 LuCI 刷 `sysupgrade.bin`。
-- **HomeWRK**：首次拆机接 TTL，通过 TFTP 或 U 盘启动临时系统，再用 LuCI 安装。
+- **HomeWRK**：首次拆机接 TTL，通过 U 盘或 TFTP 启动临时系统，再用 LuCI 安装。
 - **已装本项目固件**：[日常升级](#4-登录与日常升级)只需 `sysupgrade.bin`。
 
 ## 1. 下载固件
 
 > [!WARNING]
-> MX4200 v1、v2 不能混刷。部分贴有 HomeWRK 标签的设备实际是 MX4300，请先[核对机型](https://openwrt.org/toh/linksys/mx4300#before_installation)。机型不明时不要改启动设置或刷机。
+> MX4200 v1、v2 不能混刷。部分贴有 HomeWRK 标签的设备实际是 MX4300，请先根据原厂后台或原厂启动信息[核对机型](https://openwrt.org/toh/linksys/mx4300#before_installation)。临时系统显示的机型由镜像决定，不能用来识别硬件。机型不明时不要改启动设置或刷机。
 
 首次安装从 [Releases](https://github.com/yahuisme/mx4200-immortalwrt/releases) 下载同一次发布的两个文件：本机的 `squashfs-sysupgrade.bin` 和下表最后一列的文件。
 
@@ -30,7 +30,7 @@
 
 ### 用 LuCI 升级另一分区
 
-1. 电脑重新获取 IP 后，登录 `192.168.10.1`（`root`，密码留空）。
+1. 电脑重新获取 IP 后，登录 `192.168.10.1`（`root`，密码留空）。在 **状态 → 概览** 核对机型和固件版本，不符就停止。
 2. 在 **系统 → 备份 / 升级** 上传同机型的 `squashfs-sysupgrade.bin`。
 3. **取消「保留配置」**。如有「升级当前分区」，不要勾选。默认覆盖另一分区的系统。
 4. 校验通过再确认，重启后[登录正式系统](#4-登录与日常升级)。
@@ -44,8 +44,8 @@
 
 首次安装需拆机接 TTL。准备 Windows 电脑、网线、3.3V USB-TTL 及驱动，下载 [PuTTY 中文版](https://github.com/larryli/putty/releases/latest)。另选一组工具，保存本页以便离线复制命令。
 
-- **TFTP**：[Tftpd64](https://github.com/PJO2/tftpd64/releases/)，无需 U 盘，不改启动顺序。
 - **U 盘**：空 U 盘和 [Rufus 便携版](https://rufus.ie/zh/)，可设置 U 盘优先启动，方便日后救援。
+- **TFTP**：[Tftpd64](https://github.com/PJO2/tftpd64/releases/)，无需 U 盘，不改启动顺序。
 
 ### 接线与 PuTTY 设置
 
@@ -74,12 +74,71 @@ TTL 接线：  GND     RX      不接    TX
 
 路由器暂不通电。接好串口后，只选一种方式：
 
-- [方式一：TFTP](#方式一tftp)
-- [方式二：U 盘（推荐）](#方式二u-盘推荐)
+- [方式一：U 盘（推荐）](#方式一u-盘推荐)
+- [方式二：TFTP](#方式二tftp)
 
 以下命令只在原厂 U-Boot 中执行。**逐条复制，不带换行。** 核对回显再按回车，结果符合预期且提示符返回后再继续。丢字或意外报错就停止。
 
-### 方式一：TFTP
+### 方式一：U 盘（推荐）
+
+#### 制作启动 U 盘
+
+> [!WARNING]
+> 写入会清空整个 U 盘。核对型号和容量，勿选电脑硬盘。
+
+1. 显示文件扩展名，将文件名含 `linksys_homewrk`、以 `initramfs-uImage.itb` 结尾的临时镜像改名为 `initramfs.img`，不解压、不转换。
+2. 插入 U 盘，以管理员身份打开 Rufus，选中该盘。
+3. 按 **Alt＋M** 切换「忽略启动标记」；若状态显示关闭，再按一次，确认已开启。
+4. 选 `initramfs.img`，点「开始」。若询问写入方式，选 **DD 镜像模式**。写完后 Windows 提示格式化时点「取消」。
+
+#### 设置 U 盘优先启动
+
+保存后每次开机先尝试 U 盘；未插盘则启动内部系统。只用可信 U 盘。
+
+打开 PuTTY 串口，将启动 U 盘插入路由器，用原装电源通电。看到 `Hit any key to stop autoboot` 时按键进入 **U-Boot 命令行**（不是 SSH）。
+
+**① 检查原设置**
+
+```text
+printenv bootcmd bootusb
+```
+
+首次查询须同时看到 `bootcmd=bootipq` 和 `"bootusb" not defined`。已有其他设置或环境校验失败时，停止操作。
+
+**② 设置并复查**
+
+```text
+setenv bootusb 'usb start && usbboot 44000000 0 && bootm 44000000'
+```
+
+```text
+setenv bootcmd 'run bootusb; bootipq'
+```
+
+```text
+printenv bootcmd bootusb
+```
+
+第二次查询应显示以下两行（无需输入）：
+
+- `bootcmd=run bootusb; bootipq`
+- `bootusb=usb start && usbboot 44000000 0 && bootm 44000000`
+
+**③ 两行完全一致才保存。** 保存期间不要断电，保存失败不要重启。
+
+```text
+saveenv
+```
+
+确认保存成功后，保持 U 盘插入，执行下条命令。重启时不要按键。
+
+```text
+reset
+```
+
+从串口确认已自动从 U 盘启动临时系统。读取失败或回到原系统时，不要刷写。成功后跳过 TFTP，直接[网页安装正式固件](#网页安装正式固件)。
+
+### 方式二：TFTP
 
 1. 显示文件扩展名，找到文件名含 `linksys_homewrk`、以 `initramfs-uImage.itb` 结尾的临时镜像。
 2. 新建 `C:\tftp`，只把临时镜像复制进去，改名为 `initramfs-uImage.itb`，不要解压。
@@ -136,65 +195,6 @@ bootm 0x44000000
 
 关闭 Tftpd64，将有线网卡改回自动获取 IP 和 DNS，直接[网页安装正式固件](#网页安装正式固件)。
 
-### 方式二：U 盘（推荐）
-
-#### 制作启动 U 盘
-
-> [!WARNING]
-> 写入会清空整个 U 盘。核对型号和容量，勿选电脑硬盘。
-
-1. 显示文件扩展名，将 `initramfs-uImage.itb` 改名为 `initramfs.img`，不解压、不转换。
-2. 插入 U 盘，以管理员身份打开 Rufus，选中该盘。
-3. 按 **Alt＋M** 切换「忽略启动标记」；若状态显示关闭，再按一次，确认已开启。
-4. 选 `initramfs.img`，点「开始」。若询问写入方式，选 **DD 镜像模式**。写完后 Windows 提示格式化时点「取消」。
-
-#### 设置 U 盘优先启动
-
-保存后每次开机先尝试 U 盘；未插盘则启动内部系统。只用可信 U 盘。
-
-打开 PuTTY 串口，将启动 U 盘插入路由器，用原装电源通电。看到 `Hit any key to stop autoboot` 时按键进入 **U-Boot 命令行**（不是 SSH）。
-
-**① 检查原设置**
-
-```text
-printenv bootcmd bootusb
-```
-
-首次查询须同时看到 `bootcmd=bootipq` 和 `"bootusb" not defined`。已有其他设置或环境校验失败时，停止操作。
-
-**② 设置并复查**
-
-```text
-setenv bootusb 'usb start && usbboot 44000000 0 && bootm 44000000'
-```
-
-```text
-setenv bootcmd 'run bootusb; bootipq'
-```
-
-```text
-printenv bootcmd bootusb
-```
-
-第二次查询应显示以下两行（无需输入）：
-
-- `bootcmd=run bootusb; bootipq`
-- `bootusb=usb start && usbboot 44000000 0 && bootm 44000000`
-
-**③ 两行完全一致才保存。** 保存期间不要断电，保存失败不要重启。
-
-```text
-saveenv
-```
-
-确认保存成功后，保持 U 盘插入，执行下条命令。重启时不要按键。
-
-```text
-reset
-```
-
-从串口确认已自动从 U 盘启动临时系统。读取失败或回到原系统时，不要刷写。
-
 ### 网页安装正式固件
 
 1. 电脑接 LAN，自动获取 IP 后登录 `192.168.1.1`（`root`，密码留空）。
@@ -216,7 +216,7 @@ reset
 
 1. 若仍在传输，先中止。等回到 U-Boot 提示符后再断电。
 2. 关闭 Tftpd64，将有线网卡改回自动获取 IP 和 DNS。
-3. 用原始 `initramfs-uImage.itb` 按[方式二](#方式二u-盘推荐)制作启动 U 盘。
+3. 用原始 `initramfs-uImage.itb` 按[方式一](#方式一u-盘推荐)制作启动 U 盘。
 
 </details>
 

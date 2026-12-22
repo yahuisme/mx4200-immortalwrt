@@ -43,6 +43,7 @@ REVIEWED_SNAPSHOT_CUSTOMS = frozenset((SAME_SNAPSHOT_MENUS[1],
 # Exact source pairs that also bind the installed HomeProxy package version.
 LUCI_5EE584A = '5ee584a3bab1e8766c1adc9e0aae260ee766584d'
 REVIEWED_SNAPSHOT_PACKAGE_VERSIONS = {
+    (LUCI_5EE584A, '3dcd3b7f73ba838af76a64b32be85acce0827f80'): '20261221-r1',
     (LUCI_5EE584A, '498f07774d3bf1bdf8b8c02e6e820a6c89c85b1d'): '20261216-r2',
     (LUCI_5EE584A, 'bd55c9e48d6cdcd374982ac7ce901cebe37edf22'): '20261215-r1',
     (SAME_SNAPSHOT_MENUS[0], '59c63d5e7214251cfadf60be302add820e0be9ae'): '20261203-r2',
@@ -474,13 +475,14 @@ class MenuOrderTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, 'Unreviewed HomeProxy'):
                 installed_source(root, dict(record, custom_sources=[]))
 
-            # Run 49766137408 retained the menu but shipped a new HomeProxy release.
-            updated = dict(record, custom_sources=[dict(record['custom_sources'][0],
-                           sha='498f07774d3bf1bdf8b8c02e6e820a6c89c85b1d')])
-            with self.assertRaisesRegex(AssertionError, 'installed HomeProxy version'):
-                installed_source(root, updated)
-            db.write_text('P:luci-base\nV:26.349.10252~5ee584a\n\nP:luci-app-homeproxy\nV:20261216-r2\n\n')
-            self.assertEqual(installed_source(root, updated), self.source)
+            # Same source menu, distinct releases. Reject stale installed versions first.
+            for sha, version in (('498f07774d3bf1bdf8b8c02e6e820a6c89c85b1d', '20261216-r2'),
+                                 ('3dcd3b7f73ba838af76a64b32be85acce0827f80', '20261221-r1')):
+                updated = dict(record, custom_sources=[dict(record['custom_sources'][0], sha=sha)])
+                with self.assertRaisesRegex(AssertionError, 'installed HomeProxy version'):
+                    installed_source(root, updated)
+                db.write_text(f'P:luci-base\nV:26.349.10252~5ee584a\n\nP:luci-app-homeproxy\nV:{version}\n\n')
+                self.assertEqual(installed_source(root, updated), self.source)
 
     def test_stable_and_snapshot_contracts_keep_all_source_checks(self):
         stable = source_menus(STABLE_LUCI)

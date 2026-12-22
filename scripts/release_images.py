@@ -8,26 +8,14 @@ import sys
 
 try:
     from .build_profile import load
+    from .firmware_images import image_paths, validate_images
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from build_profile import load
+    from firmware_images import image_paths, validate_images
 
 
 PROFILE = Path(__file__).resolve().parents[1] / 'user/default'
-
-
-def image_paths(directory, recursive=False, names=()):
-    paths = directory.rglob('*') if recursive else directory.iterdir()
-    return [p for p in paths if (p.suffix in ('.bin', '.ubi')
-            and ('factory' in p.name or 'sysupgrade' in p.name))
-            or p.name.endswith('sysupgrade.itb') or p.name in names]
-
-
-def validate_images(paths, names):
-    if len(paths) != len(names) or {p.name for p in paths} != set(names) or any(
-            p.is_symlink() or not p.is_file() or not p.stat().st_size for p in paths):
-        raise ValueError('unexpected, missing, empty or symlink release images')
-    return paths
 
 
 def native_rows(data, contract):

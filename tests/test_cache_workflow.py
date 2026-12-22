@@ -293,7 +293,7 @@ class WorkflowTests(unittest.TestCase):
                 archive.mkdir()
                 with tarfile.open(archive / 'dl.tar.gz', 'w:gz') as tf:
                     tf.add(dl, arcname='.')
-                extract = render(step('Extract download cache')['run'], {
+                extract = render(step('Extract rolling caches')['run'], {
                     'steps.dl.outputs.cache-matched-key': 'dl-v1-mx4200-arm64.previous',
                     'steps.dl.outcome': 'success'})
                 result = subprocess.run(['bash', '-eo', 'pipefail', '-c', extract], cwd=base,

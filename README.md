@@ -13,7 +13,7 @@ MX4200v1/v2 在 **MX4200** 发布组，MX4300 和 HomeWRK 在 **MX4300** 发布�
 | `factory.bin` | MX4200v1/v2、MX4300 从原厂后台首次刷入 |
 | `factory.ubi` | HomeWRK 专用 UBI 镜像；按教程安装无需下载 |
 | `sysupgrade.bin` | LuCI 安装正式固件或日常升级 |
-| `initramfs-uImage.itb` | HomeWRK 的官方稳定版临时系统，原样发布，可通过 [TFTP 或 U 盘](linksys-first-flash.md#3-homewrk-安装)加载到内存 |
+| `initramfs-uImage.itb` | HomeWRK 的官方稳定版临时系统，原样发布，可通过 [U 盘或 TFTP](linksys-first-flash.md#3-homewrk-安装)加载到内存 |
 
 ## 功能与应用
 

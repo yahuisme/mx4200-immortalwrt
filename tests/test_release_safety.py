@@ -157,9 +157,10 @@ docker_exec() { shift; "$@"; }
                         for text in ('构建时间：',
                                      '[ImmortalWrt Snapshot](https://github.com/immortalwrt/immortalwrt/tree/' + git(base, 'rev-parse', 'HEAD') + ')',
                                      '- 日常升级：在 LuCI 刷入对应机型和硬件版本的 `sysupgrade.bin`。',
-                                     '[刷机教程与默认设置](https://github.com/yahuisme/mx4200-immortalwrt#固件下载)'):
+                                     '[首次刷机](https://github.com/yahuisme/mx4200-immortalwrt/blob/main/linksys-first-flash.md) · '
+                                     '[默认设置](https://github.com/yahuisme/mx4200-immortalwrt#默认设置)'):
                             self.assertIn(text,notes)
-                        for text in ('UBI2','首次刷机教程','linksys-first-flash.md',
+                        for text in ('UBI2','首次刷机教程','#固件下载',
                                      '- 机型：','- 定制：','官方 snapshot'):
                             self.assertNotIn(text,notes)
                         self.assertEqual(sum(line.startswith('- ') for line in notes.splitlines()),4)

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Exact early tools/ccache bootstrap cache; never a post-world host cache."""
-import gzip
 import hashlib
 import json
 import os
@@ -10,15 +9,14 @@ import re
 import stat
 import subprocess
 import shutil
-import tarfile
 
 try:
-    from . import cache_config
+    from . import cache_config, toolchain_archive
 except ImportError:
     try:
-        from scripts import cache_config
+        from scripts import cache_config, toolchain_archive
     except ImportError:
-        import cache_config
+        import cache_config, toolchain_archive
 
 EPOCH = 946684800
 # Reviewed MX4200 post-customization locks (stable and rolling snapshot):
@@ -26,6 +24,7 @@ EPOCH = 946684800
 # including MX mirror filtering and any generated external make fragment.
 # Unknown inventories bind safely to the full TC_KEY; see the source review.
 REVIEWED = {
+    'd9873ec685c9a773f578c63d6e0af8a7497076f92c80017282c693d360aaa577',
     '5e09e8d00cbee466260d9391bab5d5f38a41ed7a439e553a9ee49a517deb435f',
     'f9f1cf3f890f21211a0cf1a0dfee0f8ba15cc252788d31c86e887e0bd6090db0',
     'a6008400054b94165035f5a07888725ef3505818f63f5ad07db380214de04f4e',
@@ -159,6 +158,7 @@ def key(root, builder, tc_key):
     data = ['bootstrap-v3', builder, [host.sysname, host.release, host.version, host.machine], str(root), EPOCH,
             hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), environment,
             hashlib.sha256(cache_config.policy_bytes()).hexdigest(),
+            hashlib.sha256(toolchain_archive.policy_bytes()).hexdigest(),
             hashlib.sha256(cache_config.fingerprint_bytes(raw)).hexdigest(), stat.S_IMODE((root / '.config').stat().st_mode),
             source, None if independent else tc_key]
     print('bootstrap contract=' + ('reviewed-independent' if independent else 'full-toolchain-bound'),
@@ -170,118 +170,8 @@ ROOTS = ('build_dir/host', 'staging_dir/host')
 LIMIT = 1_000_000_000  # Compressed admission cap; decline locally, never delete remote.
 
 
-def allowed(path):
-    return any(path == name or path.startswith(name + '/') for name in ROOTS)
-
-
-def _link_target(name, entry, root):
-    target = Path(entry.linkname)
-    if entry.islnk():
-        resolved = Path(os.path.normpath(root / target))
-        if not resolved.is_relative_to(root) or not allowed(resolved.relative_to(root).as_posix()):
-            raise ValueError('archive hardlink escapes host pair: ' + name)
-        return resolved
-    if target.is_absolute():
-        target = Path(os.path.normpath(target))
-        if target.is_relative_to(root):
-            if not allowed(target.relative_to(root).as_posix()):
-                # Official prereq links only: scripts/ is already hashed with its
-                # permissions by inventory(). Never admit arbitrary TOPDIR links.
-                script = {'staging_dir/host/bin/xxd': 'scripts/xxdi.pl',
-                          'staging_dir/host/bin/ldconfig': 'scripts/noop.sh'}.get(name)
-                if script is None or entry.linkname != str(root / script):
-                    raise ValueError('archive link escapes host pair: ' + name)
-                if any(p.is_symlink() for p in (target, *target.parents)):
-                    raise ValueError('linked prerequisite script/ancestor: ' + name)
-                if any(not p.is_dir() or stat.S_IMODE(p.stat().st_mode) & 0o7022
-                       for p in (root, root / 'scripts')):
-                    raise ValueError('unsafe prerequisite script ancestor: ' + name)
-                if (not target.is_file() or not target.stat().st_size
-                        or not os.access(target, os.X_OK) or target.stat().st_mode & 0o7022):
-                    raise ValueError('unsafe/empty/nonexecutable prerequisite script: ' + name)
-            return target
-        # Prerequisite compiler/tools links may intentionally reference builder OS files.
-        # They are never dereferenced into the archive and are accepted only in the
-        # audited system locations; the complete builder fingerprint remains in key().
-        if not any(target == Path(prefix) or target.is_relative_to(prefix)
-                   for prefix in (Path('/usr/bin'), Path('/bin'), Path('/usr/lib'))):
-            raise ValueError('archive system link escapes builder locations: ' + name)
-        if not target.exists():
-            raise ValueError('archive system link target missing: ' + name)
-        resolved = target.resolve(strict=True)
-        if not any(resolved == Path(prefix) or resolved.is_relative_to(prefix)
-                   for prefix in (Path('/usr/bin'), Path('/bin'), Path('/usr/lib'), Path('/lib'))):
-            raise ValueError('archive system link chain escapes builder locations: ' + name)
-        if '/bin/' in ('/' + name) and (not resolved.is_file() or not os.access(resolved, os.X_OK)):
-            raise ValueError('archive system tool link is not executable: ' + name)
-        return target
-    resolved = Path(os.path.normpath(root / Path(name).parent / target))
-    if not resolved.is_relative_to(root) or not allowed(resolved.relative_to(root).as_posix()):
-        raise ValueError('archive link escapes host pair: ' + name)
-    return resolved
-
-
-def _link_chain(resolved, members, root, seen):
-    if not resolved.is_relative_to(root):
-        return
-    relative = resolved.relative_to(root)
-    item = members.get(relative.as_posix())
-    if not item or not (item.issym() or item.islnk()):
-        return
-    if relative.as_posix() in seen:
-        raise ValueError('archive link cycle')
-    seen.add(relative.as_posix())
-    _link_chain(_link_target(relative.as_posix(), item, root), members, root, seen)
-
-
 def validate_archive(archive, root):
-    """Validate all headers before extraction; never follow archive link parents."""
-    members = {}
-    with gzip.GzipFile(archive, 'rb') as stream, tarfile.open(fileobj=stream, mode='r:') as tf:
-        for entry in tf:
-            name = entry.name.rstrip('/')
-            if (not allowed(name)
-                    or any(part in ('', '.', '..') for part in name.split('/'))
-                    or name in members):
-                raise ValueError('unsafe/duplicate archive path: ' + name)
-            if not (entry.isdir() or entry.isfile() or entry.issym() or entry.islnk()):
-                raise ValueError('special archive member: ' + name)
-            if entry.mode & 0o7000:
-                raise ValueError('privileged archive mode: ' + name)
-            members[name] = entry
-        # Tar may stop before the gzip trailer. Drain it to verify CRC and length.
-        while stream.read(1024 * 1024):
-            pass
-    for name, entry in members.items():
-        # Header validation already requires canonical slash-separated paths.
-        parent = name.rpartition('/')[0]
-        while parent:
-            existing = members.get(parent)
-            if existing and not existing.isdir():
-                raise ValueError('archive writes through a link/non-directory')
-            parent = parent.rpartition('/')[0]
-        if entry.issym() or entry.islnk():
-            # Do not collapse '..' over an archive symlink: lexical normalization
-            # alone can conceal an OS-resolved escape through an intermediate link.
-            raw_target = Path(entry.linkname)
-            if raw_target.is_absolute() and raw_target.is_relative_to(root):
-                raw_target = raw_target.relative_to(root)
-            elif not raw_target.is_absolute():
-                raw_target = (Path(name).parent if entry.issym() else Path('.')) / raw_target
-            if not raw_target.is_absolute():
-                prefix = Path('.')
-                for part in raw_target.parts[:-1]:
-                    prefix = Path(os.path.normpath(prefix / part))
-                    linked = members.get(prefix.as_posix())
-                    if linked and (linked.issym() or linked.islnk()):
-                        raise ValueError('archive link target traverses another link')
-            target = _link_target(name, entry, root)
-            _link_chain(target, members, root, {name})
-            if entry.islnk() and (target.relative_to(root).as_posix() not in members
-                                  or not members[target.relative_to(root).as_posix()].isfile()):
-                raise ValueError('invalid archive hardlink')
-    if any(name not in members or not members[name].isdir() for name in ROOTS):
-        raise ValueError('incomplete host artifact pair')
+    toolchain_archive.validate_archive(archive, root, host_only=True)
 
 
 def validate_pair(root):
