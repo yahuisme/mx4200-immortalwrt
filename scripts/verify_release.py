@@ -19,7 +19,7 @@ except ImportError:
     from build_profile import load
 
 
-def expected_assets(path, group, tag):
+def expected_release(path, group, tag):
     """Read only the pre-upload proof, not firmware files or remote digests."""
     profile = load(Path(__file__).resolve().parents[1] / 'user/default')
     groups = profile['release_groups']
@@ -29,13 +29,14 @@ def expected_assets(path, group, tag):
     for key, entry in inventory.items():
         assets = entry.get('assets') if isinstance(entry, dict) else None
         if (not isinstance(assets, dict) or set(assets) != set(groups[key]['images'])
+                or not isinstance(entry.get('body'), str) or not entry['body'].strip()
                 or any(not isinstance(row, dict) or type(row.get('size')) is not int or row['size'] <= 0
                        or not isinstance(row.get('digest'), str)
                        or not re.fullmatch(r'sha256:[0-9a-f]{64}', row['digest']) for row in assets.values())):
-            raise ValueError('Invalid frozen release assets: ' + key)
+            raise ValueError('Invalid frozen release assets or notes: ' + key)
     if inventory[group].get('tag') != tag:
         raise ValueError('Frozen release tag mismatch')
-    return inventory[group]['assets']
+    return inventory[group]
 
 
 def expected_commit():
@@ -95,7 +96,8 @@ def verify_tag(tag, repository, workflow_sha, allow_missing=False):
 
 
 def verify(tag, inventory, group, *, draft_url=None, expected_id=None):
-    expected = expected_assets(inventory, group, tag)
+    frozen = expected_release(inventory, group, tag)
+    expected = frozen['assets']
     workflow_sha = expected_commit()
     repository = os.environ['GITHUB_REPOSITORY']
     draft = draft_url is not None
@@ -113,6 +115,7 @@ def verify(tag, inventory, group, *, draft_url=None, expected_id=None):
             'gh', 'api', f'repos/{repository}/releases/tags/{quote(slug, safe="")}'], timeout=API_TIMEOUT))
         release_id = release.get('id')
         if (release.get('tag_name') != tag or release.get('name') != tag
+                or release.get('body') != frozen['body']
                 or type(release_id) is not int or release_id <= 0
                 or (draft and release.get('html_url') != draft_url)
                 or (expected_id is not None and release_id != expected_id)
@@ -163,7 +166,7 @@ def verify(tag, inventory, group, *, draft_url=None, expected_id=None):
         if asset_identity(read_release(release_id)['assets']) != asset_identity(assets):
             raise ValueError('Release assets changed during verification')
     state = 'draft' if draft else 'published release'
-    print(f'Verified {state} {tag} (ID {release_id}): title, tag commit, asset names, sizes and SHA-256', file=sys.stderr)
+    print(f'Verified {state} {tag} (ID {release_id}): title, notes, tag commit, asset names, sizes and SHA-256', file=sys.stderr)
     return release_id
 
 

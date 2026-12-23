@@ -66,13 +66,17 @@ def validate_external(record):
     return record
 
 
-def validate_device_manifest(data, board):
+def validate_device_manifest(data, board, external):
     rows = [PACKAGE_ROW.fullmatch(line) for line in data.decode('ascii').split('\n')[:-1]]
     if not data.endswith(b'\n') or not rows or not all(rows):
         raise ValueError('expected nonempty APK name/version rows')
-    names = [row[1] for row in rows]
-    if names != sorted(set(names)):
+    names = {row[1]: row[2] for row in rows}
+    if len(names) != len(rows) or list(names) != sorted(names):
         raise ValueError('expected sorted unique package names')
+    if external:
+        for package in external['packages']:
+            if names.get(package['name']) != package['version']:
+                raise ValueError('external APK mismatch: ' + package['name'])
     actual = ADVANCED_REBOOT_PACKAGES.intersection(names)
     expected = set() if board == 'linksys_homewrk' else ADVANCED_REBOOT_PACKAGES
     if actual != expected:
@@ -231,7 +235,7 @@ def collect(source, destination, *, require_device_manifests=False):
                                 continue
                             raise ValueError('expected a regular, non-symlink file')
                         data = path.read_bytes()
-                        validate_device_manifest(data, board)
+                        validate_device_manifest(data, board, external)
                         archived = Path('device-manifests') / path.name
                         (destination / archived).parent.mkdir(parents=True, exist_ok=True)
                         (destination / archived).write_bytes(data)

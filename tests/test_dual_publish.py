@@ -66,6 +66,7 @@ if a[:2] == ['release', 'create']:
     second = a[2].startswith('MX4300-ImmortalWrt-')
     if mode == 'late-extra' and not second:
         (root/'firmware/mx4300-homewrk/extra.itb').write_bytes(b'not preflighted')
+    (root/(a[2] + '.md')).write_bytes(Path(a[a.index('--notes-file') + 1]).read_bytes())
     assets = []
     for i, filename in enumerate(a[3:a.index('--target')], 1):
         p = Path(filename)
@@ -124,7 +125,8 @@ if a[0] == 'api' and '/releases/tags/' in a[1]:
     print(json.dumps(dict(id=release_id, tag_name='wrong' if mode == 'tag' else tag,
                           name='wrong' if mode in ('title', 'title-error') or (group == 'mx4300-homewrk' and mode == (
                               'draft-title' if draft_read else 'public-title')) else tag,
-                          html_url=url,
+                          html_url=url, body='wrong' if mode == ('draft-notes' if draft_read else 'public-notes')
+                          else (root/(tag + '.md')).read_text(),
                           target_commitish=os.environ['GITHUB_SHA'], draft=draft_read and mode != 'draft',
                           prerelease=mode == 'prerelease', assets=assets))); sys.exit(0)
 if a[:3] == ['api', '--method', 'PATCH']:
@@ -485,6 +487,7 @@ class DualPublicationTests(unittest.TestCase):
             ('draft-url-replaced', 'Unexpected release identity/state'),
             ('draft-string-id', 'Unexpected release identity/state'),
             ('draft-title', 'Unexpected release identity/state'),
+            ('draft-notes', 'Unexpected release identity/state'),
             ('draft-reused-id', 'Expected distinct draft release IDs'),
             ('draft-foreign-url', 'Unexpected uploaded draft URL'),
             ('second-verify-error', 'returned non-zero exit status'),
@@ -500,6 +503,7 @@ class DualPublicationTests(unittest.TestCase):
     def test_public_readback_rejects_replacement_id_or_wrong_title(self):
         for mode, writes, diagnostic in (('public-replacement', 1, 'Unexpected release identity/state'),
                                          ('public-title', 2, 'Unexpected release identity/state'),
+                                         ('public-notes', 1, 'Unexpected release identity/state'),
                                          ('peer-lost-public-asset', 2, 'Release asset count mismatch')):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)

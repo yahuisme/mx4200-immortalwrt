@@ -96,7 +96,8 @@ elif a[:2] == ['release', 'create']:
     for path in map(Path, a[3:a.index('--target')]):
         body = path.read_bytes()
         assets.append(dict(name=path.name, size=len(body), state='uploaded', digest='sha256:' + hashlib.sha256(body).hexdigest()))
-    rows.append(dict(id=draft_id, tag_name=tag, name=tag, html_url=url, draft=True, prerelease=False, assets=assets))
+    rows.append(dict(id=draft_id, tag_name=tag, name=tag, html_url=url, draft=True, prerelease=False,
+                     body=Path(a[a.index('--notes-file') + 1]).read_text(), assets=assets))
     p.write_text(json.dumps(s)); print(url); sys.exit(0)
 elif a == GRAPHQL_API:
     p.write_text(json.dumps(s)); print_inventory([s['release_rows']]); sys.exit(0)

@@ -30,6 +30,7 @@ def write_device_manifests_fixture(base):
     directory.mkdir()
     for board in BOARDS:
         rows = ['base-files - 1.0-r1\n', 'curl - 8.1-r1\n',
+                *(f"{row['name']} - {row['version']}\n" for row in external_provenance_fixture()['packages']),
                 *(f'{name} - 1-r1\n' for name in ('ip-full', 'kmod-inet-diag', 'kmod-nft-tproxy', 'kmod-tcp-bbr', 'kmod-tun',
                                                     'luci-base', 'luci-i18n-base-zh-cn', 'luci-mod-system',
                                                     'cpufreq', 'etherwake', 'ttyd', 'luci-app-cpufreq',
@@ -76,6 +77,8 @@ docker() { [ "$*" = 'stop DK' ]; }
                 ('symlink', 'Invalid device manifest: linksys_homewrk'),
                 ('wrong-board', 'Invalid device manifest: linksys_homewrk'),
                 ('image-missing', 'Firmware images invalid:'),
+                ('missing-luci-theme-aurora', 'external APK mismatch: luci-theme-aurora'),
+                ('wrong-version', 'external APK mismatch: luci-app-aurora-config'),
                 ('missing-curl', 'missing standard packages: curl'),
                 ('missing-kmod-tcp-bbr', 'missing standard packages: kmod-tcp-bbr'),
                 ('missing-luci-mod-system', 'missing standard packages: luci-mod-system'),
@@ -109,6 +112,8 @@ docker() { [ "$*" = 'stop DK' ]; }
                         home.symlink_to(base / 'loose.manifest')
                     elif fault == 'wrong-board':
                         home.write_bytes((manifests / 'linksys_mx4200v1.manifest').read_bytes())
+                    elif fault == 'wrong-version':
+                        home.write_text(home.read_text().replace('luci-app-aurora-config - ', 'luci-app-aurora-config - 9.'))
                     elif fault == 'image-missing':
                         (output / IMAGE).unlink()
                     elif fault.startswith('missing-'):

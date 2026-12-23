@@ -29,6 +29,13 @@ class DefaultPackageTests(unittest.TestCase):
             check(config, metadata)
         self.assertEqual(check(config + 'CONFIG_PACKAGE_nftables-json=y\n', metadata), ['nftables'])
 
+    def test_native_at_provides_requires_the_selected_package(self):
+        metadata = 'Package: uclient-fetch\nProvides: @wget-any\nPackage: other\nProvides: @unused\n'
+        config = 'CONFIG_MODULE_DEFAULT_wget-any=y\nCONFIG_PACKAGE_uclient-fetch=m\n'
+        self.assertEqual(check(config, metadata), ['wget-any'])
+        with self.assertRaisesRegex(ValueError, 'unavailable device default packages: unused'):
+            check(config + 'CONFIG_MODULE_DEFAULT_unused=y\n', metadata)
+
     def test_virtual_name_does_not_select_another_provider(self):
         first = 'Package: implementation\nProvides: alternative\n'
         second = 'Package: alternative\nProvides: device-default\n'

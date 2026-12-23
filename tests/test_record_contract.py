@@ -47,7 +47,7 @@ def frozen_inventory(base, tag):
     payload = b'fixture image'
     entry = dict(size=len(payload), digest='sha256:' + hashlib.sha256(payload).hexdigest())
     path = base / 'inventory.json'
-    path.write_text(json.dumps({group: dict(tag=tag, assets=dict.fromkeys(row['images'], entry))
+    path.write_text(json.dumps({group: dict(tag=tag, body='notes\n', assets=dict.fromkeys(row['images'], entry))
                                 for group, row in profile['release_groups'].items()}))
     return path
 
@@ -163,7 +163,7 @@ class RecordContract(unittest.TestCase):
     def test_readback_contract(self):
         helper = module('verify_release')
         for fault in ('ok', 'missing', 'extra', 'duplicate', 'name', 'size', 'state', 'digest',
-                      'tag', 'title', 'missing-title', 'missing-id', 'invalid-id', 'draft', 'prerelease',
+                      'tag', 'title', 'missing-title', 'trimmed-notes', 'missing-id', 'invalid-id', 'draft', 'prerelease',
                       'download', 'download-wrong', 'download-failure', 'download-invalid-id'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
@@ -172,7 +172,7 @@ class RecordContract(unittest.TestCase):
                 expected = json.loads(inventory.read_text())[group]['assets']
                 assets = [dict(id=i, name=name, state='uploaded', **row)
                           for i, (name, row) in enumerate(expected.items(), 1)]
-                release = dict(id=41, tag_name='tag/a', name='tag/a', draft=False, prerelease=False, assets=assets)
+                release = dict(id=41, tag_name='tag/a', name='tag/a', body='notes\n', draft=False, prerelease=False, assets=assets)
                 if fault == 'missing': assets.pop()
                 if fault == 'extra': assets.append(dict(assets[0], name='extra'))
                 if fault == 'duplicate': assets.append(dict(assets[0]))
@@ -183,6 +183,7 @@ class RecordContract(unittest.TestCase):
                 if fault == 'tag': release['tag_name'] = 'wrong'
                 if fault == 'title': release['name'] = 'wrong'
                 if fault == 'missing-title': release.pop('name')
+                if fault == 'trimmed-notes': release['body'] = release['body'].rstrip()
                 if fault == 'missing-id': release.pop('id')
                 if fault == 'invalid-id': release['id'] = True
                 if fault in ('draft', 'prerelease'): release[fault] = True
@@ -222,7 +223,7 @@ class RecordContract(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             group = 'mx4200'
             inventory = frozen_inventory(Path(tmp), 'tag/a')
-            release = dict(id=41, tag_name='tag/a', name='tag/a', target_commitish='a' * 40,
+            release = dict(id=41, tag_name='tag/a', name='tag/a', body='notes\n', target_commitish='a' * 40,
                            draft=False, prerelease=False, assets=[
                                dict(name=name, state='uploaded', **row)
                                for name, row in json.loads(inventory.read_text())[group]['assets'].items()])
@@ -249,7 +250,7 @@ class RecordContract(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             group = 'mx4200'
             inventory = frozen_inventory(Path(tmp), 'tag/a')
-            release = dict(id=41, tag_name='tag/a', name='tag/a', target_commitish='main',
+            release = dict(id=41, tag_name='tag/a', name='tag/a', body='notes\n', target_commitish='main',
                            draft=False, prerelease=False, assets=[
                                dict(name=name, state='uploaded', **row)
                                for name, row in json.loads(inventory.read_text())[group]['assets'].items()])
@@ -312,7 +313,7 @@ class RecordContract(unittest.TestCase):
 
     def test_invalid_frozen_inventory_rejected_before_api(self):
         helper = module('verify_release')
-        for fault in ('empty', 'missing-group', 'missing-asset', 'wrong-asset', 'invalid-size', 'invalid-digest', 'wrong-tag'):
+        for fault in ('empty', 'missing-group', 'empty-notes', 'missing-asset', 'wrong-asset', 'invalid-size', 'invalid-digest', 'wrong-tag'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
                 inventory = frozen_inventory(Path(tmp), 'tag/a')
                 proof = json.loads(inventory.read_text())
@@ -320,6 +321,7 @@ class RecordContract(unittest.TestCase):
                 name = next(iter(assets))
                 if fault == 'empty': proof.clear()
                 if fault == 'missing-group': proof.pop('mx4300-homewrk')
+                if fault == 'empty-notes': proof['mx4300-homewrk']['body'] = '  '
                 if fault == 'missing-asset': assets.pop(name)
                 if fault == 'wrong-asset': assets['other.itb'] = assets.pop(name)
                 if fault == 'invalid-size': assets[name]['size'] = True

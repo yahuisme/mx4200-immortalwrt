@@ -33,16 +33,19 @@ def check(config, packageinfo, requested=""):
         raise ValueError('no enabled MODULE_DEFAULT packages; expected per-device defconfig')
     selected = {key.removeprefix('PACKAGE_') for key, value in values.items()
                 if key.startswith('PACKAGE_') and value in ('y', 'm')}
-    available = selected.copy()
-    # Virtual defaults (e.g. nftables) are satisfied by selected providers.
-    for block in re.split(r'^Package: ', packageinfo, flags=re.M)[1:]:
-        package = block.splitlines()[0]
-        provides = re.search(r'^Provides: (.*)$', block, re.M)
-        if package in selected and provides:
-            available.update(provides.group(1).split())
-    missing = [package for package in defaults if package not in available]
+    # Match scripts/metadata.pm: @ marks a virtual name, not part of it.
+    # Scan only headers and stop once every default has a selected provider.
+    missing = set(defaults) - selected
+    active = False
+    for field in re.finditer(r'^(Package|Provides): (.*)$', packageinfo, re.M):
+        if not missing:
+            break
+        if field[1] == 'Package':
+            active = field[2].strip() in selected
+        elif active:
+            missing.difference_update(name.removeprefix('@') for name in field[2].split())
     if missing:
-        raise ValueError('unavailable device default packages: ' + ', '.join(missing))
+        raise ValueError('unavailable device default packages: ' + ', '.join(sorted(missing)))
 
     for symbol, wanted in selections.items():
         # Kconfig represents false both as an unset comment and as absence.

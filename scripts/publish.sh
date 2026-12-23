@@ -90,12 +90,14 @@ for group, device in [('mx4200', 'MX4200'), ('mx4300-homewrk', 'MX4300')]:
         assets[image.name] = dict(size=size, digest=digest)
     tag = (directory / 'version.txt').read_text().strip()
     prefix = f'{device}-ImmortalWrt-{revision}-'
+    notes_path = directory / 'release-notes.md'
+    notes = notes_path.read_text() if notes_path.is_file() and not notes_path.is_symlink() else ''
     if (not tag.startswith(prefix)
             or not re.fullmatch(r'\d{2}\.\d{2}\.\d{2}_\d{2}\.\d{2}\.\d{2}', tag.removeprefix(prefix))
-            or not (directory / 'release-notes.md').is_file()):
+            or not notes.strip()):
         raise ValueError('Invalid staged release identity: ' + group)
     suffixes.append(tag.removeprefix(prefix))
-    inventory[group] = dict(tag=tag, assets=assets)
+    inventory[group] = dict(tag=tag, body=notes, assets=assets)
 if len(set(suffixes)) != 1:
     raise ValueError('Release groups must share revision and timestamp')
 Path(sys.argv[1]).write_text(json.dumps(inventory))
