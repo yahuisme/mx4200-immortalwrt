@@ -10,6 +10,7 @@ PAYLOAD = ('990-rxdma-page-frag-24254.patch', '991-mesh-amsdu-26866.patch',
            '992-unique-sta-addr-25520.patch', '993-ce-rx-kmalloc-24713.patch')
 SOURCE_HASH = '6ec76a4cb0988b5382b2fc5053610a56ada90b8ef6a5a4f2807cd433badb9454'
 LEGACY_CHAIN_HASH = 'e4abdec9a759a297021a8d17a9f7b46e92081481d9d263482c757db4b3cf4fc3'
+ATH11K_CHAIN_HASH = 'f0210d86b22bce778f2d3141c64be238b51154932c9fe83fc080cf870c38873f'
 PREDECESSORS = ('build', 'subsys', 'ath', 'ath5k', 'ath9k', 'ath10k')
 # Match complete predecessor chains to their native release, not to core HEAD.
 PREDECESSOR_HASHES = {
@@ -17,12 +18,14 @@ PREDECESSOR_HASHES = {
     '20': {'d557723a86314daa774f42c0ee30af9e02cad5a0f3ce98fef42646dff7139e63',  # aea2f22
            'd8b8273b7c406c6b1b860495f3f7503352843ae0a42ad9fc89d77b9a776e1c8c'},  # 3fa0682
     '22': {'2fa74776f003e481bd18c53302b18369b79f5d4b6b3f6446c8229f9445d6d41b'},  # db4c177
+    '24': {'f3c04fb94353daad8d0b0d8fd0054a38ec1b29c2a21722cfc47a742e309a4aec'},  # 717aa63
 }
 # Native release -> (local release, native ath11k chain), including repeat installs.
 RELEASES = {
     '15': ('18', LEGACY_CHAIN_HASH),
     '20': ('21', LEGACY_CHAIN_HASH),
-    '22': ('23', 'f0210d86b22bce778f2d3141c64be238b51154932c9fe83fc080cf870c38873f'),
+    '22': ('23', ATH11K_CHAIN_HASH),
+    '24': ('25', ATH11K_CHAIN_HASH),
 }
 
 
