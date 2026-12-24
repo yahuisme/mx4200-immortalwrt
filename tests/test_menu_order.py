@@ -153,7 +153,9 @@ def installed_source(root, record=None):
     assert luci[0].get('url') in ('https://github.com/immortalwrt/luci',
                                   'https://github.com/immortalwrt/luci.git'), 'Nonofficial LuCI source'
     revision = luci[0].get('sha')
-    baseline = SNAPSHOT_LUCI if revision == SAME_SNAPSHOT_MENUS[0] else revision
+    # The ten selected LuCI menu blobs are unchanged at d350e7c.
+    baseline = {SAME_SNAPSHOT_MENUS[0]: SNAPSHOT_LUCI,
+                'd350e7c51abb1a82488bc9c90ba65e4c5604e8b9': LUCI_5EE584A}.get(revision, revision)
     source = source_menus(baseline)
     reviewed = {STABLE_LUCI: REVIEWED_STABLE_CUSTOMS,
                 SNAPSHOT_LUCI: REVIEWED_SNAPSHOT_CUSTOMS}.get(baseline, ())
@@ -181,7 +183,7 @@ def installed_source(root, record=None):
             'Unreviewed HomeProxy menu source')
         sha = custom[0].get('sha')
         version = REVIEWED_SNAPSHOT_PACKAGE_VERSIONS.get((revision, sha))
-        if not version and revision == LUCI_5EE584A:
+        if not version and baseline == LUCI_5EE584A:
             version = recorded_homeproxy_version(sha, custom[0]['url'])
         assert sha in reviewed or version, 'Unreviewed HomeProxy menu source'
         if version:

@@ -47,7 +47,7 @@ def expected_commit():
     return workflow_sha
 
 
-def tag_ref(endpoint, allow_missing):
+def lookup(endpoint, allow_missing=False):
     args = ['gh', 'api', endpoint]
     if not allow_missing:
         return json.loads(subprocess.check_output(args, timeout=API_TIMEOUT))
@@ -62,15 +62,25 @@ def tag_ref(endpoint, allow_missing):
         if isinstance(error, dict) and error.get('message') == 'Not Found':
             return None
     if response.returncode or not separator or not status or status[1] != b'200':
-        raise ValueError('Cannot determine exact release tag ref: ' + endpoint)
-    ref = json.loads(body)
-    if not isinstance(ref, dict):
-        raise ValueError('Malformed exact release tag ref: ' + endpoint)
-    return ref
+        raise ValueError('Cannot read GitHub object: ' + endpoint)
+    obj = json.loads(body)
+    if not isinstance(obj, dict):
+        raise ValueError('Malformed GitHub object: ' + endpoint)
+    return obj
+
+
+def creation_attempts(kind, name):
+    # Only continue on a confirmed 404 immediately after creation. Never retry writes.
+    for delay in (0, 1, 2, 4, 8):
+        if delay:
+            print(f'Waiting {delay}s for created {kind}: {name}', file=sys.stderr)
+            time.sleep(delay)
+        yield
+    raise ValueError(f'Created {kind} not visible: {name}')
 
 
 def verify_tag(tag, repository, workflow_sha, allow_missing=False):
-    ref = tag_ref(f'repos/{repository}/git/ref/tags/{quote(tag, safe="")}', allow_missing)
+    ref = lookup(f'repos/{repository}/git/ref/tags/{quote(tag, safe="")}', allow_missing)
     if ref is None and allow_missing:
         return False
     if not isinstance(ref, dict) or ref.get('ref') != f'refs/tags/{tag}':
@@ -112,8 +122,14 @@ def verify(tag, inventory, group, *, draft_url=None, expected_id=None):
             raise ValueError('Unexpected uploaded draft URL: ' + tag)
 
     def read_release(expected_id):
-        release = json.loads(subprocess.check_output([
-            'gh', 'api', f'repos/{repository}/releases/tags/{quote(slug, safe="")}'], timeout=API_TIMEOUT))
+        endpoint = f'repos/{repository}/releases/tags/{quote(slug, safe="")}'
+        if draft and expected_id is None:
+            for _ in creation_attempts('draft', tag):
+                release = lookup(endpoint, allow_missing=True)
+                if release is not None:
+                    break
+        else:
+            release = lookup(endpoint)
         release_id = release.get('id')
         if (release.get('tag_name') != tag or release.get('name') != tag
                 or release.get('body') != frozen['body']
@@ -183,14 +199,10 @@ def main():
             if not created or len(set(created)) != len(created) or not set(created) <= set(tags):
                 raise ValueError('Expected the newly created subset of release tags')
             # One shared backoff. Recheck both SHAs, but only new refs may return 404.
-            for delay in (1, 2, 4, 8, None):
-                missing = [tag for tag in tags if not verify_tag(tag, repository, sha, tag in created)]
-                if not missing:
+            for _ in creation_attempts('tag', ', '.join(created)):
+                verified = [verify_tag(tag, repository, sha, tag in created) for tag in tags]
+                if all(verified):
                     return
-                if delay is None:
-                    raise ValueError('Created tag not visible: ' + ', '.join(missing))
-                print(f'Waiting {delay}s for created tags: {", ".join(missing)}', file=sys.stderr)
-                time.sleep(delay)
         missing = [tag for tag in tags if not verify_tag(tag, repository, sha, mode == '--check-tags')]
         for tag in missing:
             print(tag)

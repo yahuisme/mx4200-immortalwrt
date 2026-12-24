@@ -104,7 +104,9 @@ sudo() { "$@"; }
 docker_exec() { shift; "$@"; }
 '''
         return subprocess.run(['bash','-e','-c',prefix+step('Validate and stage firmware')['run']],
-                              cwd=base,env=dict(os.environ,DK_OPENWRT=str(base),DK_BIN=str(base/'openwrt_bin'),RUNNER_TEMP=str(base)),text=True,capture_output=True)
+                              cwd=base,env=dict(os.environ,DK_OPENWRT=str(base),DK_BIN=str(base/'openwrt_bin'),RUNNER_TEMP=str(base),
+                                                GITHUB_REPOSITORY='fixture/repo', GITHUB_RUN_ID='123'),
+                              text=True,capture_output=True)
 
     def test_complete_stage_and_bad_image_configuration_matrix(self):
         cases=('valid','missing','empty','extra','wrong-device','wrong-prefix','symlink',
@@ -152,6 +154,7 @@ docker_exec() { shift; "$@"; }
                         self.assertFalse((directory/'title.txt').exists())
                         suffixes.append(tag.removeprefix(device+'-ImmortalWrt-'))
                         notes=(directory/'release-notes.md').read_text()
+                        self.assertIn('https://github.com/fixture/repo/actions/runs/123', notes)
                         timestamp = datetime.datetime.strptime(tag.rsplit('-', 1)[1], '%y.%m.%d_%H.%M.%S')
                         self.assertIn(timestamp.strftime('- 构建时间：%Y-%m-%d %H:%M:%S HKT'), notes)
                         for text in ('构建时间：',

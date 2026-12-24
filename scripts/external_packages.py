@@ -258,7 +258,8 @@ def snapshot(root, apk, repositories=None):
         for tag, repo in repositories.items():
             key = keys / (tag + '.pem')
             download(repo['key'], key)
-            if digest(key) != repo['key_sha256']:
+            key_sha256 = digest(key)
+            if key_sha256 != repo['key_sha256']:
                 raise ValueError('Upstream signing key changed: ' + tag)
             verified_key = trust / key.name
             shutil.copyfile(key, verified_key)
@@ -294,7 +295,7 @@ def snapshot(root, apk, repositories=None):
                     raise ValueError('APK byte verification failed: ' + row['name'])
             rows.extend(selected)
             feeds.append(dict(name=tag, url=repo['url'], index_sha256=digest(index),
-                              key_sha256=digest(key)))
+                              key_sha256=key_sha256))
             verified_key.unlink()
         record = dict(version=1, architecture=ARCH, repositories=feeds, packages=rows)
         # Publish only a complete, verified snapshot. Every device uses these bytes.
@@ -495,7 +496,8 @@ def verify_root(root, provenance):
         raise ValueError('Missing runtime repository or noncanonical generated feed')
     for feed in record['repositories']:
         tag = feed['name']
-        if digest(root / 'etc/apk/keys' / (tag + '.pem')) != feed['key_sha256']:
+        installed_key = digest(root / 'etc/apk/keys' / (tag + '.pem'))
+        if not (installed_key == feed['key_sha256'] == REPOSITORIES[tag]['key_sha256']):
             raise ValueError('Missing or wrong runtime signing key: ' + tag)
     return installed
 

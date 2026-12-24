@@ -279,11 +279,12 @@ jobs:
           if ! "$CCACHE" -d /ghcache --zero-stats; then
             echo "::warning::Unable to reset ccache statistics; firmware compilation continues."
           fi
-          trap "$CCACHE -d /ghcache -sz ||:" EXIT
           started=$SECONDS
           status=0
           command python3 /cache-scripts/build_timing.py "$$" &
           sampler=$!
+          # Only the parent should report stats, even if the sampler stops before exec.
+          trap "$CCACHE -d /ghcache -sz ||:" EXIT
           make -j"$workers" || make -j1 V=s || status=$?
           kill "$sampler" 2>/dev/null || :
           wait "$sampler" || :
@@ -345,7 +346,7 @@ jobs:
         ## $MODELS ImmortalWrt
 
         - 源码：[ImmortalWrt Snapshot](https://github.com/immortalwrt/immortalwrt/tree/$SOURCE_SHA)
-        - 构建时间：$BUILD_TIME
+        - 构建时间：$BUILD_TIME · [构建详情](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})
         - 首次安装：$INSTALL
         - 日常升级：在 LuCI 刷入对应机型和硬件版本的 \`sysupgrade.bin\`。
 

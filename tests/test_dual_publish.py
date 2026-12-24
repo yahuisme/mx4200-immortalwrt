@@ -92,6 +92,10 @@ if a[0] == 'api' and '/releases/tags/' in a[1]:
     if draft_read:
         group = new_ids[slug.removeprefix('untagged-')]
         tag = tags[group]
+        if mode == 'draft-lag' and not (root/'lag').exists():
+            (root/'lag').touch()
+            ref_response('404 Not Found', {'message': 'Not Found'})
+            sys.exit(1)
     else:
         tag = slug
         group = 'mx4300-homewrk' if tag.startswith('MX4300-ImmortalWrt-') else 'mx4200'
@@ -122,20 +126,21 @@ if a[0] == 'api' and '/releases/tags/' in a[1]:
         if mode == 'draft-string-id': release_id = str(release_id)
         if mode == 'draft-reused-id': release_id = release_ids['mx4200']
     if draft_read: (root/f'draft-{group}').touch()
-    print(json.dumps(dict(id=release_id, tag_name='wrong' if mode == 'tag' else tag,
+    ref_response('200 OK', dict(id=release_id, tag_name='wrong' if mode == 'tag' else tag,
                           name='wrong' if mode in ('title', 'title-error') or (group == 'mx4300-homewrk' and mode == (
                               'draft-title' if draft_read else 'public-title')) else tag,
                           html_url=url, body='wrong' if mode == ('draft-notes' if draft_read else 'public-notes')
                           else (root/(tag + '.md')).read_text(),
                           target_commitish=os.environ['GITHUB_SHA'], draft=draft_read and mode != 'draft',
-                          prerelease=mode == 'prerelease', assets=assets))); sys.exit(0)
+                          prerelease=mode == 'prerelease', assets=assets)); sys.exit(0)
 if a[:3] == ['api', '--method', 'PATCH']:
     group = new_ids[a[3][len(endpoint):]]
     assert a[3].startswith(endpoint) and a[4:] == [
         '-F', 'draft=false', '-f', 'make_latest=' + str(group == 'mx4200').lower(), '--silent']
     assert (root/f'draft-{group}').exists() and not (root/f'public-{group}').exists()
+    if mode == 'patch-error': sys.exit(17)
     (root/f'public-{group}').touch()
-    sys.exit(0)
+    sys.exit(17 if mode == 'patch-lost' else 0)
 if a[:4] == ['api', '--method', 'POST', 'repos/fixture/repo/git/refs']:
     # Job 142565029817: new-ref POST failed after both exact GETs returned 404.
     print('unexpected end of JSON input', file=sys.stderr)
@@ -432,6 +437,17 @@ class DualPublicationTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(list(filter(is_delete, calls)), paired_deletes((2, OLD_MX4200), (4, OLD_MX4300)), result.stderr)
 
+    def test_delayed_draft_and_lost_publish_response(self):
+        for mode in ('draft-lag', 'patch-lost', 'patch-error'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                result, calls = replay(base, staged_fixture(base), mode)
+                failed = mode == 'patch-error'
+                self.assertEqual(result.returncode != 0, failed, result.stderr)
+                self.assertEqual(sum(a[:2] == ['release', 'create'] for a in calls), 2)
+                self.assertEqual(len(list(filter(publishes, calls))), 1 if failed else 2)
+                self.assertEqual(LIST_RELEASES in calls, not failed)
+
     def test_mismatched_peer_tag_blocks_both_release_creates(self):
         for mode in ('wrong-lightweight-peer', 'wrong-annotated-peer'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
@@ -448,7 +464,7 @@ class DualPublicationTests(unittest.TestCase):
         if git is None:
             self.fail('Git is required for the tag-creation regression')
         failures = {'created-invisible': 'Created tag not visible',
-                    'created-forbidden': 'Cannot determine exact release tag ref',
+                    'created-forbidden': 'Cannot read GitHub object',
                     'created-mismatch': 'Release tag commit does not match',
                     'existing-lost': 'returned non-zero'}
         for mode in ('absent-tags', 'one-absent-tag', 'ref-create-race', 'ref-policy-error', 'ref-malformed',
@@ -488,7 +504,7 @@ class DualPublicationTests(unittest.TestCase):
                     self.assertEqual(calls[calls.index(pushes[0]) - 1], MAIN)
                 else:
                     self.assertFalse(pushes)
-                    self.assertIn('exact release tag ref', result.stderr)
+                    self.assertIn('GitHub object', result.stderr)
                 if published or mode in failures:
                     self.assertEqual(remote_tags, [f'{ref} {sha}' for ref in refs])
                     end = calls.index(creates[0]) if creates else len(calls)
@@ -521,7 +537,7 @@ class DualPublicationTests(unittest.TestCase):
             ('draft-notes', 'Unexpected release identity/state'),
             ('draft-reused-id', 'Expected distinct draft release IDs'),
             ('draft-foreign-url', 'Unexpected uploaded draft URL'),
-            ('second-verify-error', 'returned non-zero exit status'),
+            ('second-verify-error', 'Cannot read GitHub object'),
         ):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
@@ -845,7 +861,7 @@ class DualPublicationTests(unittest.TestCase):
                 id = RELEASE_IDS[group]
                 self.assertEqual(public_edits[index][3:8], [RELEASE_ENDPOINT + str(id), '-F', 'draft=false',
                                                            '-f', 'make_latest=' + str(index == 0).lower()])
-                self.assertLess(calls.index(['api', RELEASE_ENDPOINT + 'tags/untagged-' + str(id)]), first_public)
+                self.assertLess(calls.index(['api', RELEASE_ENDPOINT + 'tags/untagged-' + str(id), '--include']), first_public)
                 ref = ['api', REF_ENDPOINT + device + TAG_SUFFIX]
                 self.assertLess(calls.index([*ref, '--include']), calls.index(creates[0]))
                 self.assertIn(ref, calls[first_public-3:first_public])

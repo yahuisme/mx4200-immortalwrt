@@ -811,8 +811,12 @@ class ExternalPackageTests(unittest.TestCase):
                            '    fi;;\n'
                            '  *) exit 2;;\nesac\n')
             apk.chmod(0o755)
+            # Pin the synthetic key only in this private Make harness.
+            verifier = root / 'external_packages.py'
+            verifier.write_text(Path(module.__file__).read_text().replace(
+                module.REPOSITORIES[tag]['key_sha256'], keys[0]['key_sha256']))
             native_rootfs = (root / 'include/rootfs.mk').read_text().replace(
-                '/cache-scripts/external_packages.py', module.__file__)
+                '/cache-scripts/external_packages.py', str(verifier))
             start = native_rootfs.index('define prepare_rootfs\n')
             end = native_rootfs.index('\nendef', start)
             postinstall = native_rootfs.index('\t@( \\\n', start)
@@ -1087,7 +1091,9 @@ class ExternalPackageTests(unittest.TestCase):
             keys = []
             for tag in module.REPOSITORIES:
                 key = put('etc/apk/keys/' + tag + '.pem', b'unit key, not a signature fixture\n')
-                keys.append(dict(name=tag, key_sha256=hashlib.sha256(key.read_bytes()).hexdigest()))
+                pin = hashlib.sha256(key.read_bytes()).hexdigest()
+                module.REPOSITORIES[tag]['key_sha256'] = pin
+                keys.append(dict(name=tag, key_sha256=pin))
             for name in RUNTIME_FILES + CPU_FILES:
                 put(name)
             for name, mode in NATIVE_PAYLOAD.values():
@@ -1096,6 +1102,10 @@ class ExternalPackageTests(unittest.TestCase):
             core.chmod(0o755)
             provenance = put('provenance.json', json.dumps(dict(packages=packages, repositories=keys)).encode())
             self.assertEqual(module.verify_root(root, provenance), installed)
+            module.REPOSITORIES[tag]['key_sha256'] = '0' * 64
+            with self.assertRaisesRegex(ValueError, 'runtime signing key'):
+                module.verify_root(root, provenance)
+            module.REPOSITORIES[tag]['key_sha256'] = pin
             for name, mode in NATIVE_PAYLOAD.values():
                 path = root / name
                 with self.subTest(missing=name):

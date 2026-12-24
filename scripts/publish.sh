@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 
 # Read-only freshness gate; API errors/malformed replies fail closed.
 # This check and create are NOT atomic: main may advance between them.
@@ -155,7 +155,8 @@ for GROUP in mx4200 mx4300-homewrk; do
   python3 scripts/verify_release.py --require-tags "${release_tags[@]}"
   current_main
   gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" \
-    -F draft=false -f make_latest="$LATEST" --silent
+    -F draft=false -f make_latest="$LATEST" --silent ||
+    echo "::warning::Publication response uncertain; verifying Release $id without repeating PATCH"
   release_ids[$GROUP]=$(python3 scripts/verify_release.py --group "$GROUP" --expected-id "$id" "${tags[$GROUP]}" "$inventory")
 done
 # The REST list can omit newly published releases even after exact
@@ -225,7 +226,7 @@ if refresh_releases; then
     current_main
     ref="refs/tags/$tag"
     git push --no-follow-tags --force-with-lease="$ref:$tag_sha" origin ":$ref" ||
-      echo "::warning::Failed to delete Git tag $tag with lease"
+      echo "::warning::Failed to delete Git tag $tag with lease (Release $id, ref $tag_sha)"
   done <<< "$old_releases"
 else
   echo '::warning::Release inventory unavailable or inconsistent; retaining both groups'

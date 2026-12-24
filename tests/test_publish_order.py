@@ -62,6 +62,8 @@ class CachePublicationIntegrationTests(unittest.TestCase):
 if a[:2] == ['api', 'repos/fixture/repo/git/ref/heads/main']:
     p.write_text(json.dumps(s)); print(os.environ['GITHUB_SHA']); sys.exit(0)
 elif a[0] == 'api' and '/releases/tags/' in a[1]:
+    if a[2:] == ['--include']:
+        print('HTTP/2.0 200 OK\r\n\r\n', end='')
     slug = a[1].rsplit('/', 1)[1]
     row = next(row for row in s['release_rows'] if (
         row['html_url'].rsplit('/', 1)[1] if row['draft'] else row['tag_name']) == slug)
