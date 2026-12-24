@@ -80,7 +80,7 @@ if a[:2] == ['release', 'create']:
     (root/(a[2] + '.json')).write_text(json.dumps(assets))
     group = 'mx4300-homewrk' if second else 'mx4200'
     assert '--draft' in a and '--verify-tag' in a
-    if mode in ('absent-tags', 'one-absent-tag', 'ref-create-race'):
+    if 'FIXTURE_GIT' in os.environ:
         assert remote_tag_sha(a[2]) == os.environ['GITHUB_SHA']
     print(draft_url(group).replace('fixture/repo', 'fixture/other')
           if second and mode == 'draft-foreign-url' else draft_url(group))
@@ -162,8 +162,20 @@ if a[0] == 'api' and '/git/ref/tags/' in a[1]:
         sha = ('c' if mode == 'annotated' or tag.startswith('MX4300') else 'd') * 40
     elif mismatch:
         sha = 'b' * 40
-    elif mode in ('absent-tags', 'one-absent-tag', 'ref-create-race'):
+    elif 'FIXTURE_GIT' in os.environ:
         sha = remote_tag_sha(tag)
+        if sha and tag == tags['mx4300-homewrk']:
+            if mode == 'created-forbidden':
+                ref_response('403 Forbidden', {'message': 'Not Found'})
+                sys.exit(1)
+            if mode == 'created-mismatch':
+                sha = 'b' * 40
+            stale = root/'stale-read'
+            if mode == 'created-invisible' or (mode in ('pair-lag', 'peer-lag') and not stale.exists()):
+                stale.touch()
+                sha = ''
+        if mode == 'existing-lost' and tag == tags['mx4200'] and remote_tag_sha(tags['mx4300-homewrk']):
+            sha = ''
         if not sha:
             ref_response('404 Not Found', {'message': 'Not Found'})
             print('gh: Not Found (HTTP 404)', file=sys.stderr)
@@ -435,7 +447,12 @@ class DualPublicationTests(unittest.TestCase):
         git = shutil.which('git')
         if git is None:
             self.fail('Git is required for the tag-creation regression')
-        for mode in ('absent-tags', 'one-absent-tag', 'ref-create-race', 'ref-policy-error', 'ref-malformed'):
+        failures = {'created-invisible': 'Created tag not visible',
+                    'created-forbidden': 'Cannot determine exact release tag ref',
+                    'created-mismatch': 'Release tag commit does not match',
+                    'existing-lost': 'returned non-zero'}
+        for mode in ('absent-tags', 'one-absent-tag', 'ref-create-race', 'ref-policy-error', 'ref-malformed',
+                     'pair-lag', 'peer-lag', *failures):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 pages = staged_fixture(base)
@@ -450,20 +467,21 @@ class DualPublicationTests(unittest.TestCase):
                 run_git('push', '-q', 'origin', 'HEAD:refs/heads/main')
                 sha, competing = run_git('rev-parse', 'HEAD'), run_git('rev-parse', 'HEAD^')
                 refs = [f'refs/tags/{device}{TAG_SUFFIX}' for device in GROUPS.values()]
-                if mode == 'one-absent-tag':
+                existing = mode in ('one-absent-tag', 'peer-lag', 'existing-lost')
+                if existing:
                     run_git('--git-dir', 'remote.git', 'update-ref', refs[0], sha)
                 result, calls = replay(base, pages, mode, sha=sha, git_env={
                     'FIXTURE_GIT': git, 'FIXTURE_COMPETING_SHA': competing,
                 })
-                published = mode in ('absent-tags', 'one-absent-tag')
+                published = mode in ('absent-tags', 'one-absent-tag', 'pair-lag', 'peer-lag')
                 self.assertEqual(result.returncode == 0, published, result.stderr)
                 self.assertFalse(any(a[:3] == ['api', '--method', 'POST'] for a in calls), calls)
                 pushes = [a for a in calls if a[:2] == ['git', 'push'] and '--atomic' in a]
                 creates = [a for a in calls if a[:2] == ['release', 'create']]
                 remote_tags = run_git('--git-dir', 'remote.git', 'for-each-ref',
                                       '--format=%(refname) %(objectname)', 'refs/tags/').splitlines()
-                if published or mode == 'ref-create-race':
-                    missing = refs[1:] if mode == 'one-absent-tag' else refs
+                if published or mode in failures or mode == 'ref-create-race':
+                    missing = refs[1:] if existing else refs
                     self.assertEqual(pushes, [['git', 'push', '--atomic', '--no-follow-tags',
                                               *(f'--force-with-lease={ref}:' for ref in missing),
                                               'origin', *(f'{sha}:{ref}' for ref in missing)]])
@@ -471,14 +489,27 @@ class DualPublicationTests(unittest.TestCase):
                 else:
                     self.assertFalse(pushes)
                     self.assertIn('exact release tag ref', result.stderr)
-                if published:
+                if published or mode in failures:
                     self.assertEqual(remote_tags, [f'{ref} {sha}' for ref in refs])
+                    end = calls.index(creates[0]) if creates else len(calls)
+                    checks = calls[calls.index(pushes[0]) + 1:end]
+                    attempts = {'pair-lag': 2, 'peer-lag': 2, 'created-invisible': 5}.get(mode, 1)
+                    for ref in refs[:1] if mode == 'existing-lost' else refs:
+                        read = ['api', REF_ENDPOINT + ref.removeprefix('refs/tags/')]
+                        if ref in missing:
+                            read.append('--include')
+                        self.assertEqual(checks.count(read), attempts, checks)
+                if published:
                     self.assertLess(calls.index(pushes[0]), calls.index(creates[0]))
                     self.assertEqual(len(list(filter(publishes, calls))), 2)
                 else:
-                    self.assertEqual(remote_tags, [f'{refs[1]} {competing}'] if mode == 'ref-create-race' else [])
-                    if mode == 'ref-create-race':
+                    if mode in failures:
+                        self.assertIn(failures[mode], result.stderr)
+                    elif mode == 'ref-create-race':
+                        self.assertEqual(remote_tags, [f'{refs[1]} {competing}'])
                         self.assertIn('stale info', result.stderr)
+                    else:
+                        self.assertEqual(remote_tags, [])
                     self.assertFalse(creates or any(publishes(a) or is_delete(a) for a in calls))
 
     def test_wrong_or_replaced_draft_blocks_publication_of_both_groups(self):

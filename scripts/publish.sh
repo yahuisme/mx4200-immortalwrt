@@ -111,18 +111,21 @@ release_tags=("${tags[mx4200]}" "${tags[mx4300-homewrk]}")
 # Use the checkout's Git credentials, as for tag cleanup. An empty
 # lease requires each new ref to be absent; a conflict creates neither.
 missing_tags=$(python3 scripts/verify_release.py --check-tags "${release_tags[@]}")
-leases=() refspecs=()
+leases=() refspecs=() created_tags=()
 while IFS= read -r tag; do
   [ -n "$tag" ] || continue
   ref="refs/tags/$tag"
   leases+=("--force-with-lease=$ref:")
   refspecs+=("$GITHUB_SHA:$ref")
+  created_tags+=("$tag")
 done <<< "$missing_tags"
 if [ "${#refspecs[@]}" -gt 0 ]; then
   current_main
   git push --atomic --no-follow-tags "${leases[@]}" origin "${refspecs[@]}"
+  python3 scripts/verify_release.py --wait-tags "${release_tags[@]}" "${created_tags[@]}"
+else
+  python3 scripts/verify_release.py --require-tags "${release_tags[@]}"
 fi
-python3 scripts/verify_release.py --require-tags "${release_tags[@]}"
 for GROUP in mx4200 mx4300-homewrk; do
   current_main
   VERSION=${tags[$GROUP]}

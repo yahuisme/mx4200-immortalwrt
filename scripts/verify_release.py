@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from urllib.parse import quote
 
 API_TIMEOUT = 30
@@ -172,11 +173,24 @@ def verify(tag, inventory, group, *, draft_url=None, expected_id=None):
 
 def main():
     import argparse
-    if sys.argv[1:2] in (['--check-tags'], ['--require-tags']):
+    if sys.argv[1:2] in (['--check-tags'], ['--require-tags'], ['--wait-tags']):
         _, mode, *tags = sys.argv
+        tags, created = (tags[:2], tags[2:]) if mode == '--wait-tags' else (tags, [])
         if len(tags) != 2 or len(set(tags)) != 2:
             raise ValueError('Expected two distinct production release tags')
         sha, repository = expected_commit(), os.environ['GITHUB_REPOSITORY']
+        if mode == '--wait-tags':
+            if not created or len(set(created)) != len(created) or not set(created) <= set(tags):
+                raise ValueError('Expected the newly created subset of release tags')
+            # One shared backoff. Recheck both SHAs, but only new refs may return 404.
+            for delay in (1, 2, 4, 8, None):
+                missing = [tag for tag in tags if not verify_tag(tag, repository, sha, tag in created)]
+                if not missing:
+                    return
+                if delay is None:
+                    raise ValueError('Created tag not visible: ' + ', '.join(missing))
+                print(f'Waiting {delay}s for created tags: {", ".join(missing)}', file=sys.stderr)
+                time.sleep(delay)
         missing = [tag for tag in tags if not verify_tag(tag, repository, sha, mode == '--check-tags')]
         for tag in missing:
             print(tag)
