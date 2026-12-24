@@ -1,15 +1,17 @@
-# ARM64 Debian builder
+# ARM64 构建环境
 
-The builder uses a digest-pinned Debian ARM64 base and installs a checksum-verified
-Go bootstrap at `/usr/lib/go`. It contains no firmware source or prebuilt firmware toolchain.
-The workflow runs the inspected image ID and uses a separate fingerprint of the
-recipe, architecture and installed packages for toolchain cache keys.
-New exact toolchain caches use PAX tar with zstd. Restore logs validation and
-extraction separately; compiler, download and bootstrap cache formats are unchanged.
+工作流从固定摘要的 Debian ARM64 基础镜像构建容器，按实际镜像 ID 启动。镜像不预装固件源码、固件工具链或编译缓存。
 
-Before building, the workflow checks the Go bootstrap against the selected feed's
-minimum version and rejects `CONFIG_USE_LLVM_HOST=y` because host LLVM is not installed.
+- **Go**：校验官方 ARM64 归档的 SHA-256 后，将引导工具安装到 `/usr/lib/go`。构建前检查版本是否满足所选软件包源的最低要求。
+- **LLVM**：镜像不提供主机 LLVM。若最终配置启用 `CONFIG_USE_LLVM_HOST=y`，工作流会停止。
+- **缓存**：工具链缓存键包含[构建环境指纹](../scripts/builder_fingerprint.py)，涵盖配方、架构和实际安装的软件包。新工具链归档使用 PAX tar 和 zstd，恢复时兼容旧 gzip 归档。
 
-With `docker/` mounted at `/builder-context`, run `bash /builder-context/smoke.sh`
-in a fresh container to check build prerequisites without compiling.
-See [builder tests](../tests/test_builder_image.py) for image selection and cache key checks.
+## 检查构建环境
+
+将仓库的 `docker/` 目录挂载到新容器的 `/builder-context`，在容器内执行以下命令。脚本检查依赖、Go、Git 和归档工具，不编译固件。
+
+```sh
+bash /builder-context/smoke.sh
+```
+
+[构建环境测试](../tests/test_builder_image.py)
