@@ -27,7 +27,7 @@ class ReadbackTests(unittest.TestCase):
                 patch.object(h.time, 'sleep') as sleep, \
                 contextlib.redirect_stdout(io.StringIO()) as log:
             self.assertEqual(h.cleanup(TC, TC + 'new', '[2,3]'), expected)
-        delete.assert_called_once_with(['gh', 'cache', 'delete', '2'], check=True)
+        delete.assert_called_once_with(['gh', 'cache', 'delete', '2'], check=True, timeout=30)
         self.assertEqual(api.call_count, 1 + len(replies))
         self.assertEqual([c.args[0] for c in sleep.call_args_list], delays)
         self.assertEqual('cleanup verified:' in log.getvalue(), expected)
@@ -78,7 +78,7 @@ class ReadbackTests(unittest.TestCase):
 
     def test_retry_preserves_protected_ids_and_other_branch(self):
         new = entry(1, TC + 'new')
-        protected = entry(4, TC + 'new')
+        protected = entry(4, TC + 'later')
         other = entry(5, TC + 'other', ref='refs/heads/other')
         before = [new, entry(2, TC + 'old'), protected, other]
         for missing in (None, 4, 5):

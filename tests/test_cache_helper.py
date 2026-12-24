@@ -331,7 +331,7 @@ class HelperTests(unittest.TestCase):
                         self.assertTrue(h.cleanup(prefix, keep, '[2,3]'))
                         self.assertEqual(inv.call_count, 4)
                         self.assertEqual([c.args[0] for c in sleep.call_args_list], [2, 4])
-                        delete.assert_called_once_with(['gh', 'cache', 'delete', '2'], check=True)
+                        delete.assert_called_once_with(['gh', 'cache', 'delete', '2'], check=True, timeout=30)
 
     def test_admission_rejects_same_ref_key_even_if_empty(self):
         for prefix in h.SLOTS:
