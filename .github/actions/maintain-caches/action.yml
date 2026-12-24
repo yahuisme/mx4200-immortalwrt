@@ -26,7 +26,13 @@ runs:
       shell: bash -e {0}
       run: |
         if [ '${{ env.TC_HIT }}' != true ] && [ '${{ env.TC_SAVE }}' = true ]; then
-          docker_exec DK python3 /cache-scripts/cache.py toolchain "$DK_OPENWRT" /tcarchive '${{ env.TC_KEY }}'
+          docker_exec DK python3 /cache-scripts/cache.py toolchain "$DK_OPENWRT" /tcarchive '${{ env.TC_KEY }}' || {
+            status=$?
+            # Only a rejected archive is optional; Docker and I/O errors stay fatal.
+            [ "$status" -eq 42 ] || exit "$status"
+            sudo rm -f -- tcarchive/toolchain.tar.zst tcarchive/toolchain.tar.gz tcarchive/key
+            echo '::warning::Toolchain cache archive unavailable; skipping its save.'
+          }
         fi
         if [ '${{ steps.dl_changed.outputs.save }}' = true ]; then
           if ! docker_exec DK python3 /cache-scripts/cache.py dl /dlcache /dlarchive unused; then

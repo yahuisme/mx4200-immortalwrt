@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 
 try:
     from . import cache_config, toolchain_archive
@@ -35,6 +36,10 @@ INPUTS = ('tools', 'toolchain', 'include', 'scripts', 'config', 'target/linux/ge
 # Compressed archive caps; oversized output is declined, never forced through.
 # dl covers the measured 3.556 GB archives; total admission stays separate.
 LIMITS = {'toolchain': 2_000_000_000, 'ccache': 3_000_000_000, 'dl': 3_600_000_000}
+
+
+class PackRejected(ValueError):
+    """A rejected toolchain archive is not a fatal infrastructure error."""
 
 
 def key_policy_source():
@@ -204,7 +209,10 @@ def pack(root, cache, kind, expected):
             print(f'{kind}: archive exceeds per-entry cap ({size} > {LIMITS[kind]} bytes); skipping cache save')
             return
         if kind == 'toolchain':
-            toolchain_archive.validate_archive(archive, root)
+            try:
+                toolchain_archive.validate_archive(archive, root)
+            except (ValueError, EOFError, tarfile.TarError) as exc:
+                raise PackRejected(str(exc)) from exc
             keyfile.write_text(expected + '\n')
     except Exception:
         archive.unlink(missing_ok=True)
@@ -221,6 +229,10 @@ if __name__ == '__main__':
     elif mode == 'restore':
         restore(root, cache, value)
     elif mode in LIMITS:
-        pack(root, cache, mode, value)
+        try:
+            pack(root, cache, mode, value)
+        except PackRejected as exc:
+            print(f'{mode} pack rejected: {exc}', file=sys.stderr)
+            sys.exit(42)
     else:
         raise ValueError('unknown cache command: ' + mode)

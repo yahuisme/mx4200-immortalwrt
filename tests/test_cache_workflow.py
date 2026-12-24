@@ -211,6 +211,25 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual('cache.py dl /dlcache' in result.stdout, changed == 'true')
             self.assertNotIn('cache.py ccache /ghcache', result.stdout)
 
+    def test_only_clean_toolchain_rejections_are_optional(self):
+        block = render(step('Prepare build caches')['run'], {
+            'steps.tc_restore.outputs.hit': 'false', 'steps.tc_repair.outputs.save': 'true',
+            'steps.dl_changed.outputs.save': 'false'})
+        block = block.split('python3 scripts/cache_helper.py admit', 1)[0]
+        stub = 'docker_exec() { return "$RC"; }; sudo() { if [ "$1" = rm ]; then "$@"; fi; };\n'
+        for code in (42, 125):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / 'tcarchive'
+                out.mkdir()
+                for name in ('toolchain.tar.zst', 'toolchain.tar.gz', 'key'):
+                    (out / name).write_bytes(b'stale')
+                proc = subprocess.run(['bash', '-e', '-c', stub + block], cwd=tmp,
+                                      env=dict(os.environ, RC=str(code)), text=True, capture_output=True)
+                self.assertEqual(proc.returncode, 0 if code == 42 else code, proc.stderr)
+                if code == 42:
+                    self.assertIn('::warning::', proc.stdout)
+                    self.assertFalse(list(out.iterdir()))
+
     def test_snapshot_and_post_compile_check_blocks(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

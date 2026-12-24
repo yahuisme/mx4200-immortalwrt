@@ -18,7 +18,7 @@ class CachePublicationIntegrationTests(unittest.TestCase):
         publish = step('Publish firmware and prune releases')
         self.assertEqual(step('Validate and stage firmware').get('id'), 'stage')
         self.assertEqual(publish.get('if'), "${{ !cancelled() && github.ref == 'refs/heads/main' && steps.stage.outcome == 'success' && steps.record.outcome == 'success' && steps.record_upload.outcome == 'success' }}")
-        self.assertEqual(publish['env'], {'GH_TOKEN': '${{ secrets.RELEASE_TOKEN }}'})
+        self.assertEqual(publish['env'], {'GH_TOKEN': '${{ github.token }}'})
         self.assertEqual(STEPS[-1], publish)
         self.assertLess(STEPS.index(step('Prune old download caches')), STEPS.index(publish))
         for item in STEPS[STEPS.index(step('Prepare build caches')):STEPS.index(step('Prune old download caches')) + 1]:
@@ -175,7 +175,7 @@ export -f make docker_exec docker sudo python3 git official_download
                       'steps.environment.outcome': 'failure' if fault == 'environment' else 'success',
                       'steps.tb_restore.outputs.hit': tb_hit,
                       'steps.tb_inputs.outputs.key': 'tb-v1-mx4200-arm64-new',
-                      'secrets.RELEASE_TOKEN': 'fixture-token',
+                      'github.token': 'fixture-token',
                       'steps.inputs.outputs.key': 'tc-v1-mx4200-arm64-new',
                       'steps.gh.outputs.cache-primary-key': 'cc-v1-mx4200-arm64.new',
                       'steps.dl.outputs.cache-primary-key': 'dl-v1-mx4200-arm64.new',
