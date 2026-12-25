@@ -11,7 +11,7 @@ URL = 'https://github.com/yahuisme/packages.git'
 
 class HomeProxySource(unittest.TestCase):
     def test_import_replaces_only_proxy_links_and_records_source(self):
-        for fault in ('', 'missing-recipe', 'clone'):
+        for fault in ('', 'missing-recipe', 'clone', 'curl-drift'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 donor = root / 'donor'
@@ -19,6 +19,22 @@ class HomeProxySource(unittest.TestCase):
                 build = root / 'build'
                 (build / 'package/feeds/luci').mkdir(parents=True)
                 (build / 'package/feeds/packages').mkdir()
+                curl = build / 'feeds/packages/net/curl/Makefile'
+                curl.parent.mkdir(parents=True)
+                deps = '+libgnutls +libidn2 +zlib'
+                original = """define Package/libcurl-gnutls
+  $(call Package/curl/Default)
+  SECTION:=libs
+  CATEGORY:=Libraries
+  DEPENDS:=+libgnutls +libidn2 +zlib
+  TITLE+= library (GnuTLS)
+  ABI_VERSION:=$(PKG_ABI_VERSION)
+  VARIANT:=gnutls
+endef
+"""
+                if fault == 'curl-drift':
+                    original = original.replace(deps, '+other')
+                curl.write_text(original)
                 sources = [('luci-app-homeproxy', 'luci', 'luci-app-homeproxy'),
                            ('sing-box', 'packages', 'sing-box-tiny')]
                 for official, feed, custom in sources:
@@ -50,10 +66,14 @@ class HomeProxySource(unittest.TestCase):
                                             env=env, capture_output=True, text=True)
                     self.assertEqual(result.returncode == 0, not fault, result.stderr)
                     if fault:
-                        self.assertIn('missing sing-box-tiny/Makefile' if fault == 'missing-recipe'
-                                      else 'Could not read from remote repository', result.stderr)
+                        self.assertIn({'missing-recipe': 'missing sing-box-tiny/Makefile',
+                                       'clone': 'Could not read from remote repository',
+                                       'curl-drift': 'net/curl/Makefile'}[fault], result.stderr)
+                        self.assertEqual(curl.read_text(), original)
                         self.assertFalse(provenance.exists())
                     else:
+                        scoped = deps.replace('+', '+PACKAGE_libcurl-gnutls:')
+                        self.assertEqual(curl.read_text(), original.replace(deps, scoped))
                         self.assertEqual(provenance.read_text(), f'yahuisme/packages\t{URL}\t{sha}\n')
                     self.assertEqual(legacy.is_dir(), bool(fault))
                     for official, feed, custom in sources:

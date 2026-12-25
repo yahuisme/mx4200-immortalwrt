@@ -108,7 +108,7 @@ docker_exec() { shift; "$@"; }
 '''
         return subprocess.run(['bash','-e','-c',prefix+step('Validate and stage firmware')['run']],
                               cwd=base,env=dict(os.environ,DK_OPENWRT=str(base),DK_BIN=str(base/'openwrt_bin'),RUNNER_TEMP=str(base),
-                                                GITHUB_REPOSITORY='fixture/repo', GITHUB_RUN_ID='123'),
+                                                GITHUB_REPOSITORY='fixture/repo', GITHUB_RUN_ID='123', GITHUB_SHA='a'*40),
                               text=True,capture_output=True)
 
     def test_complete_stage_and_bad_image_configuration_matrix(self):
@@ -163,8 +163,8 @@ docker_exec() { shift; "$@"; }
                         for text in ('构建时间：',
                                      '[ImmortalWrt Snapshot](https://github.com/immortalwrt/immortalwrt/tree/' + git(base, 'rev-parse', 'HEAD') + ')',
                                      '- 日常升级：在 LuCI 刷入对应机型和硬件版本的 `sysupgrade.bin`。',
-                                     '[首次刷机](https://github.com/yahuisme/mx4200-immortalwrt/blob/main/linksys-first-flash.md) · '
-                                     '[默认设置](https://github.com/yahuisme/mx4200-immortalwrt#默认设置)'):
+                                     f'[首次刷机](https://github.com/fixture/repo/blob/{"a"*40}/linksys-first-flash.md) · '
+                                     f'[默认设置](https://github.com/fixture/repo/blob/{"a"*40}/README.md#默认设置)'):
                             self.assertIn(text,notes)
                         for text in ('UBI2','首次刷机教程','#固件下载',
                                      '- 机型：','- 定制：','官方 snapshot'):

@@ -334,6 +334,7 @@ jobs:
         cp -P -- "$official/$FIT" "firmware/mx4300-homewrk/$FIT"
         python3 scripts/official_initramfs.py "firmware/mx4300-homewrk/$FIT" --verify --record "$official/official-initramfs.json"
         OFFICIAL_VERSION=$(jq -er .version "$official/official-initramfs.json")
+        DOCS="https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA"
         for GROUP in mx4200 mx4300-homewrk; do
           case "$GROUP" in
             mx4200)
@@ -358,7 +359,7 @@ jobs:
         - 首次安装：$INSTALL
         - 日常升级：在 LuCI 刷入对应机型和硬件版本的 \`sysupgrade.bin\`。
 
-        [首次刷机](https://github.com/yahuisme/mx4200-immortalwrt/blob/main/linksys-first-flash.md) · [默认设置](https://github.com/yahuisme/mx4200-immortalwrt#默认设置)
+        [首次刷机]($DOCS/linksys-first-flash.md) · [默认设置]($DOCS/README.md#默认设置)
         EOF
         done
         printf '%s\n%s\n' "$CHECKOUT_SHA" "$native_hashes" > "$RUNNER_TEMP/staged-native.txt"

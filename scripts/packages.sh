@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 set -euo pipefail
 
+curl_patch=$(realpath "$(dirname "$0")/curl-variant-deps.patch")
 cd "$1"
 url=https://github.com/yahuisme/packages.git
 rm -f .custom-revisions.tsv
@@ -15,6 +16,10 @@ recipes=(luci-app-homeproxy sing-box-tiny)
 for name in "${recipes[@]}"; do
     test -s "$stage/packages/$name/Makefile" || { echo "ERROR: missing $name/Makefile" >&2; exit 1; }
 done
+# Keep the GnuTLS variant's dependencies out of the OpenSSL build.
+if ! git apply --reverse --check --quiet "$curl_patch"; then
+    git apply "$curl_patch"
+fi
 # Remove the official sing-box link and the former custom directory as well.
 if [ -d package/feeds ]; then
     find package/feeds -type l \( -name sing-box -o -name luci-app-homeproxy -o -name sing-box-tiny \) -delete
