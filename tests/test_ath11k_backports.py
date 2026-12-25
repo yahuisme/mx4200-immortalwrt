@@ -36,11 +36,13 @@ class Ath11kBackports(unittest.TestCase):
         self.predecessors.start()
         self.addCleanup(self.predecessors.stop)
 
-    def test_installs_all_four_and_is_repeatable(self):
+    def test_installs_all_and_is_repeatable(self):
         self.assertEqual(hook.PAYLOAD, ('990-rxdma-page-frag-24254.patch',
                                       '991-mesh-amsdu-26866.patch',
                                       '992-unique-sta-addr-25520.patch',
-                                      '993-ce-rx-kmalloc-24713.patch'))
+                                      '993-ce-rx-kmalloc-24713.patch',
+                                      '994-lazy-monitor-27480.patch',
+                                      '995-low-memory-rings-27483.patch'))
         for _ in range(2):
             hook.prepare(self.root)
             self.assertEqual(self.makefile.read_text(), self.original.replace(':=15', ':=18'))
@@ -88,7 +90,7 @@ class Ath11kBackports(unittest.TestCase):
         for release, local, content, other in (
                 (20, 21, 'native input\n', 'new native input\n'),
                 (22, 23, 'new native input\n', 'native input\n'),
-                (24, 25, 'new native input\n', 'native input\n')):
+                (24, 26, 'new native input\n', 'native input\n')):
             self.makefile.write_text(self.original.replace(':=15', f':={release}'))
             for installed in (False, True):
                 with self.subTest(release=release, installed=installed):
@@ -128,7 +130,7 @@ class Ath11kBackports(unittest.TestCase):
         from itertools import combinations
         for length in range(1, len(hook.PAYLOAD)):
             for selected in combinations(hook.PAYLOAD, length):
-                for release in ('15', '16', '17', '18', '22', '23', '24', '25'):
+                for release in ('15', '16', '17', '18', '22', '23', '24', '25', '26'):
                     with self.subTest(selected=selected, release=release):
                         self.makefile.write_text(self.original.replace(':=15', ':=' + release))
                         for name in selected:
@@ -166,10 +168,10 @@ class Ath11kBackports(unittest.TestCase):
         self.lock.stop()  # Exercise the production guard, not the synthetic lock.
         self.predecessors.stop()
         native = self.makefile.read_text()
-        releases = {'PKG_RELEASE:=15': ('PKG_RELEASE:=18', 51),
-                    'PKG_RELEASE:=20': ('PKG_RELEASE:=21', 51),
-                    'PKG_RELEASE:=22': ('PKG_RELEASE:=23', 52),
-                    'PKG_RELEASE:=24': ('PKG_RELEASE:=25', 52)}
+        releases = {'PKG_RELEASE:=15': ('PKG_RELEASE:=18', 53),
+                    'PKG_RELEASE:=20': ('PKG_RELEASE:=21', 53),
+                    'PKG_RELEASE:=22': ('PKG_RELEASE:=23', 54),
+                    'PKG_RELEASE:=24': ('PKG_RELEASE:=26', 54)}
         release, = hook.assignments(native, 'PKG_RELEASE')
         local, count = releases[release]
         for _ in range(2):
@@ -250,6 +252,32 @@ class Ath11kBackports(unittest.TestCase):
             self.assertNotIn('skb_tailroom', fn)
         self.assertIn('pipe->buf_sz < nbytes || nbytes == 0', done)
         self.assertLess(done.index('pipe->buf_sz < nbytes'), done.index('skb_put(skb, nbytes)'))
+
+    @unittest.skipUnless(os.environ.get('MX_BACKPORTS_SOURCE'), 'requires patched backports')
+    def test_monitor_and_ring_profile(self):
+        root = Path(os.environ['MX_BACKPORTS_SOURCE']) / 'drivers/net/wireless/ath/ath11k'
+        rx, tx, dp, header = [(root / name).read_text() for name in ('dp_rx.c', 'dp_tx.c', 'dp.c', 'dp.h')]
+        startup = rx.split('static int ath11k_dp_rxdma_pdev_buf_setup(')[1].split('\n}')[0]
+        self.assertNotIn('HAL_RXDMA_MONITOR_BUF', startup)
+        self.assertIn('HAL_RXDMA_MONITOR_STATUS', startup)
+        mac = (root / 'mac.c').read_text()
+        start = mac.split('static int ath11k_mac_monitor_start(')[1].split('\n}')[0]
+        setup = start.index('ret = ath11k_dp_rxdma_mon_buf_ring_setup(ar);')
+        vdev = start.index('ret = ath11k_mac_monitor_vdev_start(')
+        self.assertLess(start.index('if (!chandef)'), setup)
+        self.assertLess(setup, vdev)
+        self.assertIn('if (ret)\n\t\treturn ret;', start[setup:vdev])
+        self.assertLess(vdev, start.index('set_bit(ATH11K_FLAG_MONITOR_STARTED'))
+        self.assertLess(vdev, start.index('ar->num_started_vdevs++'))
+        self.assertNotIn('ath11k_dp_rxdma_mon_buf_ring_setup(ar)', tx)
+        self.assertIn('return empty ? -ENOMEM : 0;', rx)
+        self.assertIn('totalram_pages() <= (SZ_512M >> PAGE_SHIFT)', dp)
+        self.assertIn('dp->profile->tx_comp_ring_size - 1', dp)
+        self.assertIn('dp->profile->tx_comp_ring_size - 1', tx)
+        self.assertNotIn('DP_TX_IDR_SIZE', tx + header)
+        self.assertIn('dp.profile->tx_comp_ring_size - 1', header)
+        for field in ('reo_dst', 'rxdma_buf', 'rxdma_mon_status'):
+            self.assertIn('profile->' + field + '_ring_size', rx)
 
     def test_rejects_drift_conflicts_and_partial_install_without_writes(self):
         for case in ('native', 'recipe', 'source', 'hash', 'series', 'payload', 'partial'):

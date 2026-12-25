@@ -6,7 +6,9 @@
 - `991` · [OpenWrt #26866](https://github.com/openwrt/openwrt/pull/26866)：仅关闭 802.11s Mesh 接口的发送端 A-MSDU 聚合，用于改善与 MT7996 的互通，不影响普通 AP。
 - `992` · [OpenWrt #25520](https://github.com/openwrt/openwrt/pull/25520)（`70884abbf63c`）：拒绝同一射频跨 BSS 的重复站点地址。同一射频内切换 BSS 前需先清除旧关联，不影响不同射频。
 - `993` · [OpenWrt #24713](https://github.com/openwrt/openwrt/pull/24713)：用 `kmalloc` 分配 CE 接收缓冲，与 `990` 处理的接收路径不同。
+- `994` · [OpenWrt #27480](https://github.com/openwrt/openwrt/pull/27480)：首次启用监听模式时才填充专用接收缓冲，重复启用时复用已有缓冲。
+- `995` · [OpenWrt #27483](https://github.com/openwrt/openwrt/pull/27483)：内核管理的总内存不超过 512 MiB 时缩小 TX 完成、REO 目的、RXDMA 补充和监听状态环。超过该阈值时沿用原尺寸。
 
 补丁在原生 ath11k 补丁之后应用，顺序与输入校验见[构建脚本](../ath11k_backports.py)。
 
-这些补丁不修改 Q6、无线内存模式或 RX 环大小。内存收益和 Mesh 互通效果尚未经本项目实机验证。
+这些补丁不修改 Q6 或无线固件内存模式。小环可减少内存占用，但也可能降低突发流量下的缓冲能力。实际内存收益、吞吐和 Mesh 互通效果仍需实机验证。

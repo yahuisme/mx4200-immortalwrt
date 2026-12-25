@@ -7,7 +7,8 @@ import sys
 
 PATCH_DIR = Path(__file__).with_name('ath11k-patches')
 PAYLOAD = ('990-rxdma-page-frag-24254.patch', '991-mesh-amsdu-26866.patch',
-           '992-unique-sta-addr-25520.patch', '993-ce-rx-kmalloc-24713.patch')
+           '992-unique-sta-addr-25520.patch', '993-ce-rx-kmalloc-24713.patch',
+           '994-lazy-monitor-27480.patch', '995-low-memory-rings-27483.patch')
 SOURCE_HASH = '6ec76a4cb0988b5382b2fc5053610a56ada90b8ef6a5a4f2807cd433badb9454'
 LEGACY_CHAIN_HASH = 'e4abdec9a759a297021a8d17a9f7b46e92081481d9d263482c757db4b3cf4fc3'
 ATH11K_CHAIN_HASH = 'f0210d86b22bce778f2d3141c64be238b51154932c9fe83fc080cf870c38873f'
@@ -25,7 +26,7 @@ RELEASES = {
     '15': ('18', LEGACY_CHAIN_HASH),
     '20': ('21', LEGACY_CHAIN_HASH),
     '22': ('23', ATH11K_CHAIN_HASH),
-    '24': ('25', ATH11K_CHAIN_HASH),
+    '24': ('26', ATH11K_CHAIN_HASH),
 }
 
 

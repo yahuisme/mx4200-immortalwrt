@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Sahil Bakshi <sahilbakshi2001@gmail.com>
+Date: Sun, 13 Dec 2026 17:10:00 +0530
+Subject: [PATCH] wifi: ath11k: allocate RXDMA monitor buffers lazily
+
+When rxdma1_enable is set, ath11k_dp_rxdma_pdev_buf_setup() eagerly
+populates rxdma_mon_buf_ring with DP_RXDMA_MONITOR_BUF_RING_SIZE (4096)
+RX skbs at pdev initialization, pinning host memory even when no monitor
+interface is active.
+
+Adapted from OpenWrt #27480. Populate rxdma_mon_buf_ring after a
+channel becomes available but before starting the monitor vdev. An
+allocation failure must not set MONITOR_STARTED or change the started
+vdev count. Reuse populated buffers across stop/start, and release them
+only at pdev teardown to avoid racing NAPI or DMA.
+
+Signed-off-by: Sahil Bakshi <sahilbakshi2001@gmail.com>
+---
+
+--- a/drivers/net/wireless/ath/ath11k/dp_rx.c
++++ b/drivers/net/wireless/ath/ath11k/dp_rx.c
+@@ -492,6 +492,34 @@ static int ath11k_dp_rxdma_ring_buf_setup(struct ath11k *ar,
+ 	return 0;
+ }
+ 
++int ath11k_dp_rxdma_mon_buf_ring_setup(struct ath11k *ar)
++{
++	struct dp_rxdma_ring *rx_ring = &ar->dp.rxdma_mon_buf_ring;
++	bool empty;
++	int ret;
++
++	if (!ar->ab->hw_params.rxdma1_enable)
++		return 0;
++
++	spin_lock_bh(&rx_ring->idr_lock);
++	empty = idr_is_empty(&rx_ring->bufs_idr);
++	spin_unlock_bh(&rx_ring->idr_lock);
++
++	if (!empty)
++		return 0;
++
++	ret = ath11k_dp_rxdma_ring_buf_setup(ar, rx_ring,
++					     HAL_RXDMA_MONITOR_BUF);
++	if (ret)
++		return ret;
++
++	spin_lock_bh(&rx_ring->idr_lock);
++	empty = idr_is_empty(&rx_ring->bufs_idr);
++	spin_unlock_bh(&rx_ring->idr_lock);
++
++	return empty ? -ENOMEM : 0;
++}
++
+ static int ath11k_dp_rxdma_pdev_buf_setup(struct ath11k *ar)
+ {
+ 	struct ath11k_pdev_dp *dp = &ar->dp;
+@@ -499,11 +527,6 @@ static int ath11k_dp_rxdma_pdev_buf_setup(struct ath11k *ar)
+ 
+ 	ath11k_dp_rxdma_ring_buf_setup(ar, rx_ring, HAL_RXDMA_BUF);
+ 
+-	if (ar->ab->hw_params.rxdma1_enable) {
+-		rx_ring = &dp->rxdma_mon_buf_ring;
+-		ath11k_dp_rxdma_ring_buf_setup(ar, rx_ring, HAL_RXDMA_MONITOR_BUF);
+-	}
+-
+ 	for (i = 0; i < ab->hw_params.num_rxdma_per_pdev; i++) {
+ 		rx_ring = &dp->rx_mon_status_refill_ring[i];
+ 		ath11k_dp_rxdma_ring_buf_setup(ar, rx_ring, HAL_RXDMA_MONITOR_STATUS);
+--- a/drivers/net/wireless/ath/ath11k/dp_rx.h
++++ b/drivers/net/wireless/ath/ath11k/dp_rx.h
+@@ -91,6 +91,7 @@ int ath11k_dp_rx_mon_status_bufs_replenish(struct ath11k_base *ab, int mac_id,
+ 					   enum hal_rx_buf_return_buf_manager mgr);
+ int ath11k_dp_rx_pdev_mon_detach(struct ath11k *ar);
+ int ath11k_dp_rx_pdev_mon_attach(struct ath11k *ar);
++int ath11k_dp_rxdma_mon_buf_ring_setup(struct ath11k *ar);
+ int ath11k_peer_rx_frag_setup(struct ath11k *ar, const u8 *peer_mac, int vdev_id);
+ 
+ int ath11k_dp_rx_pktlog_start(struct ath11k_base *ab);
+--- a/drivers/net/wireless/ath/ath11k/mac.c
++++ b/drivers/net/wireless/ath/ath11k/mac.c
+@@ -1178,6 +1178,10 @@ static int ath11k_mac_monitor_start(struct ath11k *ar)
+ 	if (!chandef)
+ 		return 0;
+ 
++	ret = ath11k_dp_rxdma_mon_buf_ring_setup(ar);
++	if (ret)
++		return ret;
++
+ 	ret = ath11k_mac_monitor_vdev_start(ar, ar->monitor_vdev_id, chandef);
+ 	if (ret) {
+ 		ath11k_warn(ar->ab, "failed to start monitor vdev: %d\n", ret);
