@@ -405,7 +405,7 @@ export -f make docker_exec docker sudo python3 git official_download
                 if fault == 'official-download':
                     self.assertEqual(outcomes['Compile firmware'], 'skipped', log)
                     self.assertEqual(outcomes['Validate and stage firmware'], 'skipped', log)
-                    self.assertEqual(outcomes['Fetch official HomeWRK FIT'], 'failure', log)
+                    self.assertEqual(outcomes['Download sources'], 'failure', log)
                     self.assertNotIn('Build timing: world=', log)
                     self.assertIn('fixture download unavailable', log)
                     self.assertFalse(any(map(is_delete, inventory['calls'])), log)

@@ -54,7 +54,8 @@ class ReleaseTests(unittest.TestCase):
         workflow = '\n'.join(item.get('run', '') for item in STEPS)
         self.assertNotIn('build_ramboot.sh', workflow)
         self.assertNotIn('stage_ramboot.py', workflow)
-        self.assertLess(STEPS.index(step('Fetch official HomeWRK FIT')), STEPS.index(step('Compile firmware')))
+        self.assertLess(STEPS.index(step('download')), STEPS.index(step('Compile firmware')))
+        self.assertIn('scripts/official_initramfs.py', step('download')['run'])
         body = step('Validate and stage firmware')['run']
         self.assertIn('--verify --record "$official/official-initramfs.json"', body)
         self.assertIn('refs/heads/master', body)
@@ -94,8 +95,10 @@ class ReleaseTests(unittest.TestCase):
         return output,data
 
     def fetch(self, base, fault='none'):
-        return subprocess.run(['bash', '-e', '-c', OFFICIAL_DOWNLOAD_BOUNDARY + step('Fetch official HomeWRK FIT')['run']],
-                              cwd=base, env=dict(os.environ, RUNNER_TEMP=str(base), FAULT=fault),
+        block = OFFICIAL_DOWNLOAD_BOUNDARY + 'docker_exec() { :; }\n' + step('download')['run']
+        return subprocess.run(['bash', '-e', '-c', block], cwd=base,
+                              env=dict(os.environ, RUNNER_TEMP=str(base), FAULT=fault,
+                                       RESTORED_DL_KEY='', GITHUB_OUTPUT=str(base / 'download-output')),
                               text=True, capture_output=True)
 
     def stage(self,base):

@@ -202,7 +202,20 @@ jobs:
       env:
         RESTORED_DL_KEY: ${{ steps.environment.outputs.matched-key }}
       run: |
-        # Restore host tools before download; keep cold download work for compilation.
+        # Fetch the official FIT outside Docker while Snapshot dependencies download.
+        official="$RUNNER_TEMP/official-homewrk"
+        python3 scripts/official_initramfs.py "$official" --record "$official/official-initramfs.json" &
+        official_pid=$!
+        log=
+        cleanup_download() {
+          status=$?
+          [ -z "${log:-}" ] || rm -f -- "$log"
+          if [ -n "${official_pid:-}" ]; then
+            wait "$official_pid" 2>/dev/null || :
+          fi
+          exit "$status"
+        }
+        trap cleanup_download EXIT
         download_sources() {
           # shellcheck disable=SC2016
           docker_exec DK bash -e -c '
@@ -222,7 +235,6 @@ jobs:
           download_sources
         else
           log=$(mktemp)
-          trap 'rm -f -- "$log"' EXIT
           set -o pipefail
           if download_sources 2>&1 | tee "$log"; then
             :
@@ -238,13 +250,9 @@ jobs:
             matched=
           fi
         fi
+        wait "$official_pid"
+        official_pid=
         printf 'matched-key=%s\n' "$matched" >> "$GITHUB_OUTPUT"
-
-    - name: Fetch official HomeWRK FIT
-      run: |
-        # Keep both authoritative inputs outside the Docker bind mounts.
-        official="$RUNNER_TEMP/official-homewrk"
-        python3 scripts/official_initramfs.py "$official" --record "$official/official-initramfs.json"
 
     - name: Compile firmware
       env:

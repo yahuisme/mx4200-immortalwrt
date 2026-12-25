@@ -63,13 +63,45 @@ make() {
             [ -f build_dir/host/download-stamp ] || return 98;;
     esac
 }
-python3() { printf 'snapshot\n' >> "$LOG"; }
+python3() {
+    if [ "$1" = scripts/official_initramfs.py ]; then return 0; fi
+    printf 'snapshot\n' >> "$LOG"
+}
 git() { [ "$*" = 'config --global tar.umask 0022' ] && touch "$DK_OPENWRT/tar-umask"; }
 export -f docker_exec install_cc make python3 git
 '''
 
 
 class DownloadWorkflowTests(unittest.TestCase):
+    def test_fit_and_sources_overlap_and_both_gate_download(self):
+        # Rendezvous in both directions; serial execution cannot pass.
+        stub = r'''
+python3() {
+    [ "$1" = scripts/official_initramfs.py ] || return 99
+    echo ready > fit
+    read -r < sources
+    return "$FIT_RC"
+}
+docker_exec() {
+    read -r < fit
+    echo ready > sources
+    return "$SOURCE_RC"
+}
+'''
+        for fit, source in ((0, 0), (17, 0), (0, 19), (17, 19)):
+            with self.subTest(fit=fit, source=source), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for name in ('fit', 'sources'):
+                    os.mkfifo(root / name)
+                out = root / 'output'
+                env = dict(os.environ, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(out), RESTORED_DL_KEY='seed',
+                           FIT_RC=str(fit), SOURCE_RC=str(source))
+                result = subprocess.run(['bash', '-e', '-c', stub + step('download')['run']],
+                                        env=env, cwd=root, capture_output=True, text=True, timeout=6)
+                self.assertEqual(result.returncode, source or fit, result.stderr)
+                self.assertEqual(out.read_text() if out.exists() else '',
+                                 '' if fit or source else 'matched-key=seed\n')
+
     def test_real_recursive_make_failure_and_hash_retry(self):
         # Native top-level recipe from ImmortalWrt 3fa0682 include/toplevel.mk.
         recipe = '\t@+$(foreach dir,$(DOWNLOAD_DIRS),$(SUBMAKE) $(dir);)\n'
@@ -103,7 +135,7 @@ download:
                 env = dict(os.environ, DK_OPENWRT=tmp, RESTORED_DL_KEY=key,
                            GITHUB_OUTPUT=str(root / 'output'), FAULT=fault)
                 result = subprocess.run(['bash', '-e', '-c',
-                                         'docker_exec() { shift; "$@"; }; git() { :; }; export -f git\n' + item['run']],
+                                         'docker_exec() { shift; "$@"; }; git() { :; }; export -f git; python3() { :; }\n' + item['run']],
                                         cwd=root, env=env, text=True, capture_output=True, timeout=15)
                 calls = (root / 'calls').read_text().splitlines()
                 output = root / 'output'
@@ -124,7 +156,7 @@ download:
                 '$(CURDIR)/dl/%:\n\t@echo "$$CURL_OPTIONS" > $(@F).opts\n')
             env = dict(os.environ, DK_OPENWRT=tmp, GITHUB_OUTPUT=str(root / 'output'),
                        RESTORED_DL_KEY='', CURL_OPTIONS='--silent')
-            stubs = 'docker_exec() { shift; "$@"; }; git() { :; }; export -f git\n'
+            stubs = 'docker_exec() { shift; "$@"; }; git() { :; }; export -f git; python3() { :; }\n'
             result = subprocess.run(['bash', '-e', '-c', stubs + block], cwd=root, env=env,
                                     capture_output=True, text=True, timeout=15)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -165,9 +197,7 @@ download:
             for item in STEPS[STEPS.index(step('Extract toolchain cache')):STEPS.index(step('Compile firmware')) + 1]:
                 # Native recovery/invalidation is exercised by test_cache_recovery;
                 # this replay starts from its effective health/save outputs.
-                # The independent FIT fetch is replayed in test_publish_order.
-                if ('run' not in item or item.get('id') in ('tb_inputs', 'tc_repair', 'tb_repair')
-                        or item['name'] == 'Fetch official HomeWRK FIT'):
+                if 'run' not in item or item.get('id') in ('tb_inputs', 'tc_repair', 'tb_repair'):
                     continue
                 if item.get('if') and tc == 'true':
                     continue
