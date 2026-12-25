@@ -312,20 +312,18 @@ def snapshot(root, apk, repositories=None):
         (destination / 'provenance.json').write_text(json.dumps(record, indent=2) + '\n')
 
 
-def installed_packages(root, *, strict=False):
+def installed_packages(root):
     installed = {}
     for block in (root / 'lib/apk/db/installed').read_text().split('\n\n'):
-        rows = [line.split(':', 1) for line in block.splitlines() if ':' in line]
-        fields = dict(rows)
-        if strict and block.strip():
-            name, version = fields.get('P', ''), fields.get('V', '')
-            keys = [key for key, _ in rows]
-            if (keys.count('P') != 1 or keys.count('V') != 1 or name in installed
-                    or not PACKAGE_ROW.fullmatch(f'{name} - {version}')):
-                raise ValueError('Invalid package identity in installed APK database')
-        if 'P' in fields:
-            installed[fields['P']] = fields.get('V')
-    if strict and not installed:
+        if not block:
+            continue
+        fields = [line for line in block.splitlines() if line.startswith(('P:', 'V:'))]
+        identity = {line[0]: line[2:] for line in fields}
+        name, version = identity.get('P', ''), identity.get('V', '')
+        if len(fields) != 2 or name in installed or not PACKAGE_ROW.fullmatch(f'{name} - {version}'):
+            raise ValueError('Invalid package identity in installed APK database: ' + str(name))
+        installed[name] = version
+    if not installed:
         raise ValueError('Empty installed APK database')
     return installed
 
@@ -362,7 +360,7 @@ def verify_device(root, source, *boards):
     if homewrk and len(boards) != 1:
         raise ValueError('Ambiguous HomeWRK device root: ' + ' '.join(boards))
     root = Path(root)
-    installed = installed_packages(root, strict=True)
+    installed = installed_packages(root)
     verify_advanced_reboot(root, 'homewrk' if homewrk else 'other', installed)
     verify_snapshot_payload(root, installed)
     verify_standard_payload(root, installed)

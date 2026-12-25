@@ -51,7 +51,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath '.\文件名'
 
 ### 用 LuCI 升级另一分区
 
-**这一步会覆盖另一分区的系统。** 不要手动切换分区或再次上传 `factory.bin`。
+**LuCI 默认写入另一分区，覆盖该分区的系统。** 不要手动切换分区或再次上传 `factory.bin`。
 
 1. 电脑重新获取 IP 后，登录 `192.168.10.1`（`root`，密码留空）。在 **状态 → 概览** 核对机型和固件版本，不符就停止。
 2. 在 **系统 → 备份与更新** 上传同机型的 `squashfs-sysupgrade.bin`。

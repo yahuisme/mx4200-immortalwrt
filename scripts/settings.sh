@@ -118,8 +118,11 @@ default_ssid = '${mx4300_ssid ? "MX4300" : ' + json.dumps(ssid, ensure_ascii=Fal
 for name, native, val in (('ssid', '${defaults?.ssid || "ImmortalWrt"}', default_ssid),
                           ('encryption', '${defaults?.encryption || encryption}', 'psk2+ccmp'),
                           ('key', '${defaults?.key || ""}', key)):
-    prefix = 'set ${si}.' + name
-    block = replace_line(block, f"{prefix}='{native}'", f"{prefix}='{val}'", f'failed to set default wireless {name}')
+    prefix = 'set ${si}.' + name + '='
+    label = f'failed to set default wireless {name}'
+    if sum(line.lstrip().startswith(prefix) for line in block.splitlines()) != 1:
+        raise SystemExit(f'Unsupported source boundary: {label}')
+    block = replace_line(block, f"{prefix}'{native}'", f"{prefix}'{val}'", label)
 updates[path] = text[:first] + block + text[last:]
 
 path, text = read('package/base-files/files/bin/config_generate')

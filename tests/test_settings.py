@@ -22,16 +22,22 @@ class SettingsScriptTests(unittest.TestCase):
     fixture = ROOT / 'tests/fixtures/snapshot-source'
     wifi_path = Path('package/network/config/wifi-scripts/files/lib/wifi/mac80211.uc')
 
-    def run_wireless_settings(self, option, comment):
+    def run_wireless_settings(self, option, comment='', *, duplicate=False):
         import shutil
+        from test_custom_scope import tree_contents
+
         with tempfile.TemporaryDirectory() as d:
             shutil.copytree(self.fixture, d, dirs_exist_ok=True)
             path = Path(d) / self.wifi_path
             text = path.read_text()
-            text = re.sub(r'^set \$\{si\}\.' + option + r'=.*\n', '', text, flags=re.M)
+            replacement = rf"\g<0>set ${{si}}.{option}='Other'\n" if duplicate else ''
+            text = re.sub(r'^set \$\{si\}\.' + option + r'=.*\n', replacement, text, flags=re.M)
             path.write_text(text + comment)
-            return subprocess.run(['bash', str(ROOT / 'scripts/settings.sh')], cwd=d,
-                                  env=self.env, capture_output=True, text=True)
+            before = tree_contents(Path(d))
+            result = subprocess.run(['bash', str(ROOT / 'scripts/settings.sh')], cwd=d,
+                                    env=self.env, capture_output=True, text=True)
+            self.assertEqual(tree_contents(Path(d)), before)
+            return result
 
     env = os.environ | {'WRT_IP': '192.168.10.1', 'WRT_SSID': 'MX4200', 'WRT_WORD': '12345678'}
 
@@ -50,6 +56,13 @@ class SettingsScriptTests(unittest.TestCase):
 
     def test_wireless_encryption_zero_match_rejected(self):
         self.assert_wireless_zero_match_rejected('encryption', 'psk2+ccmp')
+
+    def test_duplicate_wireless_assignments_fail_before_writes(self):
+        for option in ('ssid', 'encryption', 'key'):
+            with self.subTest(option=option):
+                result = self.run_wireless_settings(option, duplicate=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f'failed to set default wireless {option}', result.stderr)
 
     def test_reconnect_edits_preserve_comment_and_reject_missing_active_anchor(self):
         import shutil

@@ -20,7 +20,7 @@
 
 ## 固件特性
 
-- MX4200 v1 / v2 和 MX4300 支持在 LuCI 中切换固件分区。
+- MX4200 v1 / v2 和 MX4300 升级时默认写入另一分区。
 - 路由器本机 TCP 默认使用 BBR 拥塞控制。
 - 预装中文 LuCI 和 Aurora 主题。
 
@@ -29,7 +29,7 @@
 | 应用 | 功能 |
 | --- | --- |
 | [HomeProxy](https://github.com/yahuisme/packages/tree/main/luci-app-homeproxy) | 管理代理连接，内置 sing-box-tiny，需自行配置 |
-| 高级重启 | 选择启动分区，HomeWRK 未预装此应用 |
+| 高级重启 | MX4200 v1 / v2 和 MX4300 可切换启动分区；HomeWRK 不支持在原生 LuCI 中切换 |
 | CPU 性能 | 调整 CPU 调频策略 |
 | Aurora 配置 | 调整主题和界面设置 |
 | 网页终端 | 在浏览器中使用命令行 |

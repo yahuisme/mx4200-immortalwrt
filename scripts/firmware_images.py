@@ -7,7 +7,7 @@ def image_paths(directory, recursive=False, names=()):
     paths = directory.rglob('*') if recursive else directory.iterdir()
     return [p for p in paths if (p.suffix in ('.bin', '.ubi')
             and ('factory' in p.name or 'sysupgrade' in p.name))
-            or p.name.endswith('sysupgrade.itb') or p.name in names]
+            or p.name.endswith(('factory.itb', 'sysupgrade.itb')) or p.name in names]
 
 
 def validate_images(paths, names):

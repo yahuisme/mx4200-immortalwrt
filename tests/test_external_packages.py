@@ -1011,7 +1011,7 @@ class ExternalPackageTests(unittest.TestCase):
                 if isinstance(rows, dict):
                     rows = rows['packages']
                 installed = {row['name']: row['version'] for row in rows}
-                self.assertEqual(module.installed_packages(target, strict=True), installed)
+                self.assertEqual(module.installed_packages(target), installed)
                 world = (target / 'etc/apk/world').read_text().splitlines()
                 for row in record['packages']:
                     self.assertEqual(installed[row['name']], row['version'])
@@ -1102,6 +1102,13 @@ class ExternalPackageTests(unittest.TestCase):
             core.chmod(0o755)
             provenance = put('provenance.json', json.dumps(dict(packages=packages, repositories=keys)).encode())
             self.assertEqual(module.verify_root(root, provenance), installed)
+            db = root / 'lib/apk/db/installed'
+            valid = db.read_text()
+            for broken in (valid + valid, 'P:extra\n' + valid, 'V:wrong\n' + valid, 'P:missing-version\n\n' + valid):
+                db.write_text(broken)
+                with self.assertRaisesRegex(ValueError, 'Invalid package identity'):
+                    module.verify_root(root, provenance)
+            db.write_text(valid)
             module.REPOSITORIES[tag]['key_sha256'] = '0' * 64
             with self.assertRaisesRegex(ValueError, 'runtime signing key'):
                 module.verify_root(root, provenance)
