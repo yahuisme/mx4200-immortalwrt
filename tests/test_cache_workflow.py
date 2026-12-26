@@ -77,9 +77,9 @@ class WorkflowTests(unittest.TestCase):
                                      ('false', 'true', 'true', 'false'),
                                      ('true', '', 'false', 'false')):
             values = {'steps.tb_repair.outputs.save': 'true', 'steps.tc_restore.outputs.hit': tc, 'steps.tb_restore.outputs.hit': tb,
-                      'steps.tb_inputs.outputs.key': 'tb-fixture'}
+                      'steps.inputs.outputs.key': 'tc', 'steps.tb_inputs.outputs.key': 'tb-fixture'}
             actual = render_env(step('Compile firmware'), values)
-            self.assertEqual(actual, {'BOOTSTRAP_KEY': 'tb-fixture',
+            self.assertEqual(actual, {'TC_KEY': 'tc', 'BOOTSTRAP_KEY': 'tb-fixture',
                                      'BOOTSTRAP_RECHECK': recheck, 'BOOTSTRAP_SAVE': save})
 
     def test_compile_nested_block(self):
@@ -94,6 +94,10 @@ class WorkflowTests(unittest.TestCase):
         ):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
+                objects = base / 'compiler/go-build'
+                objects.mkdir(parents=True)
+                (objects / 'toolchain').write_text('tc' if hot else 'old')
+                (objects / 'entry').touch()
                 cc = base / 'staging_dir/host/bin/ccache'
                 cc.parent.mkdir(parents=True)
                 stub = base / 'ccache-stub'
@@ -108,7 +112,7 @@ class WorkflowTests(unittest.TestCase):
                            **render_env(step('Compile firmware'), {
                                'steps.tc_restore.outputs.hit': 'true' if hot else 'false',
                                'steps.tb_restore.outputs.hit': 'true',
-                               'steps.tb_inputs.outputs.key': 'tb-fixture'}))
+                               'steps.inputs.outputs.key': 'tc', 'steps.tb_inputs.outputs.key': 'tb-fixture'}))
                 prefix = '''
                 docker_exec() { shift; "$@"; }
                 nproc() { printf '4\\n'; }
@@ -125,13 +129,15 @@ class WorkflowTests(unittest.TestCase):
                 }
                 export -f docker_exec make nproc
                 '''
-                result = subprocess.run(['bash', '-eo', 'pipefail', '-c', prefix + block], env=env, capture_output=True, text=True)
+                result = subprocess.run(['bash', '-eo', 'pipefail', '-c', prefix + block.replace('/compiler/', tmp + '/compiler/')], env=env, capture_output=True, text=True)
                 calls = (base / 'calls').read_text().splitlines()
                 want = [] if hot else ['make tools/ccache/compile -j5']
                 if not pre:
-                    want += ['ccache -d /ghcache --zero-stats', 'make -j5']
+                    self.assertEqual((objects / 'entry').exists(), hot)
+                    self.assertEqual((objects / 'toolchain').read_text().strip(), 'tc')
+                    want += ['ccache -d /ghcache --zero-stats', f'make -j5 GO_BUILD_CACHE_DIR={objects}']
                     if main:
-                        want += ['make -j1 V=s']
+                        want += [f'make -j1 V=s GO_BUILD_CACHE_DIR={objects}']
                     want += ['ccache -d /ghcache -sz']
                 self.assertEqual(calls, want)
                 self.assertEqual(result.returncode, expected, result.stderr)
@@ -148,7 +154,7 @@ class WorkflowTests(unittest.TestCase):
         stub = r"""
         exec 3<>start 4<>finish
         docker_exec() {
-            [[ "$*" == 'DK python3 /cache-scripts/cache.py ccache /ghcache /ccarchive unused' ]] || return 42
+            [[ "$*" == 'DK python3 /cache-scripts/cache.py ccache /compiler /ccarchive unused' ]] || return 42
             printf 'ready\n' >&3
             read -rt 3 <&4 || return 43
             return "$STATUS"
@@ -209,7 +215,7 @@ class WorkflowTests(unittest.TestCase):
             result = subprocess.run(['bash', '-e', '-c', stub + block], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual('cache.py dl /dlcache' in result.stdout, changed == 'true')
-            self.assertNotIn('cache.py ccache /ghcache', result.stdout)
+            self.assertNotIn('cache.py ccache /compiler', result.stdout)
 
     def test_only_clean_toolchain_rejections_are_optional(self):
         block = render(step('Prepare build caches')['run'], {

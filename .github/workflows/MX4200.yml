@@ -48,19 +48,26 @@ jobs:
         # The Docker context contains neither cache. Join all workers before mounting either tree.
         docker build --platform linux/arm64 -t "$BUILDER_IMAGE" docker &
         image_pid=$!
-        python3 scripts/cache_recovery.py restore ccache ghcache ccarchive unused --restored '${{ steps.gh.outputs.cache-matched-key }}' --outcome '${{ steps.gh.outcome }}' &
+        python3 scripts/cache_recovery.py restore ccache compiler ccarchive unused --restored '${{ steps.gh.outputs.cache-matched-key }}' --outcome '${{ steps.gh.outcome }}' &
         cc_pid=$!
         status=0
         python3 scripts/cache_recovery.py restore dl dlcache dlarchive unused --restored '${{ steps.dl.outputs.cache-matched-key }}' --outcome '${{ steps.dl.outcome }}' >> "$GITHUB_OUTPUT" || status=$?
         wait "$cc_pid" || status=$?
         wait "$image_pid" || status=$?
-        exit "$status"
+        [ "$status" = 0 ] || exit "$status"
+        # Previous archives contain the ccache tree directly. Keep its warm objects.
+        if [ ! -d compiler/ccache ]; then
+          mv compiler old-ccache
+          mkdir compiler
+          mv old-ccache compiler/ccache
+        fi
+        for dir in compiler/ccache compiler/go-build compiler/go-host; do test ! -L "$dir"; done
     - name: Prepare build environment
       id: environment
       env:
         RESTORED_DL_KEY: ${{ steps.dl_restore.outputs.matched-key }}
       run: |
-        mkdir -p build-record openwrt_bin ghcache dlcache tcarchive ccarchive dlarchive tbarchive
+        mkdir -p build-record openwrt_bin dlcache tcarchive ccarchive dlarchive tbarchive
         # The runner owns GITHUB_OUTPUT, not the elevated cache helper.
         # shellcheck disable=SC2024
         sudo python3 scripts/dlcache.py prepare dlcache "$RUNNER_TEMP/dlcache-before.json" --restored "${RESTORED_DL_KEY:-}" >> "$GITHUB_OUTPUT"
@@ -69,7 +76,7 @@ jobs:
         IMAGE_ID=$(docker image inspect --format "{{.Id}}" "$BUILDER_IMAGE")
         [[ "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]
         echo "IMAGE_ID=$IMAGE_ID" >> "$GITHUB_ENV"
-        docker run -d --init --name DK -v "$PWD/build-record:/build-record" -v "$PWD/user:$DK_USER:ro" -v "$PWD/openwrt_bin:$DK_BIN" -v "$PWD/ghcache:/ghcache" -v "$PWD/scripts:/cache-scripts:ro" -v "$PWD/docker:/builder-context:ro" -v "$PWD/tcarchive:/tcarchive" -v "$PWD/tbarchive:/tbarchive" -v "$PWD/ccarchive:/ccarchive" -v "$PWD/dlarchive:/dlarchive" -v "$PWD/dlcache:/dlcache" "$IMAGE_ID" sleep infinity
+        docker run -d --init --name DK -v "$PWD/build-record:/build-record" -v "$PWD/user:$DK_USER:ro" -v "$PWD/openwrt_bin:$DK_BIN" -v "$PWD/compiler:/compiler" -v "$PWD/compiler/ccache:/ghcache" -v "$PWD/scripts:/cache-scripts:ro" -v "$PWD/docker:/builder-context:ro" -v "$PWD/tcarchive:/tcarchive" -v "$PWD/tbarchive:/tbarchive" -v "$PWD/ccarchive:/ccarchive" -v "$PWD/dlarchive:/dlarchive" -v "$PWD/dlcache:/dlcache" "$IMAGE_ID" sleep infinity
         BUILDER_FINGERPRINT=$(docker exec -u 0 DK python3 /cache-scripts/builder_fingerprint.py /builder-context)
         [[ "$BUILDER_FINGERPRINT" =~ ^[0-9a-f]{64}$ ]]
         echo "BUILDER_FINGERPRINT=$BUILDER_FINGERPRINT" >> "$GITHUB_ENV"
@@ -97,7 +104,7 @@ jobs:
           SOURCE_REF="refs/heads/$REPO_REF"
           echo "SOURCE_REF=$SOURCE_REF"
           # Native getver uses the full history and the branch upstream.
-          FETCH_ARGS=(--no-tags)
+          FETCH_ARGS=(--no-tags --filter=blob:none)
           if [ "$(git rev-parse --is-shallow-repository)" = true ]; then FETCH_ARGS+=(--unshallow); fi
           started=$SECONDS
           git fetch "${FETCH_ARGS[@]}" origin "+$SOURCE_REF:refs/remotes/origin/master"
@@ -130,6 +137,7 @@ jobs:
           # Prepare signed external APKs and device defaults before defconfig.
           bash $DK_PROFILE/custom.sh
           python3 /cache-scripts/check_go.py "$DK_OPENWRT" /usr/lib/go
+          python3 /cache-scripts/go_host.py prepare
           # Log actual source/feed revisions after customization; fail on broken Git access.
           revision=$(git rev-parse --verify HEAD)
           printf "Source %s/%s: %s\n" "$REPO_URL" "$REPO_REF" "$revision"
@@ -256,13 +264,14 @@ jobs:
 
     - name: Compile firmware
       env:
+        TC_KEY: ${{ steps.inputs.outputs.key }}
         BOOTSTRAP_KEY: ${{ steps.tb_inputs.outputs.key }}
         BOOTSTRAP_RECHECK: ${{ steps.tc_restore.outputs.hit != 'true' }}
         BOOTSTRAP_SAVE: ${{ steps.tc_restore.outputs.hit != 'true' && steps.tb_restore.outputs.hit != 'true' && steps.tb_repair.outputs.save == 'true' }}
       run: |
         # Variables expand inside the container, not on the runner.
         # shellcheck disable=SC2016
-        docker_exec DK env BOOTSTRAP_KEY="${BOOTSTRAP_KEY:-}" BOOTSTRAP_RECHECK="${BOOTSTRAP_RECHECK:-false}" BOOTSTRAP_SAVE="${BOOTSTRAP_SAVE:-false}" bash -e -c '
+        docker_exec DK env TC_KEY="$TC_KEY" BOOTSTRAP_KEY="${BOOTSTRAP_KEY:-}" BOOTSTRAP_RECHECK="${BOOTSTRAP_RECHECK:-false}" BOOTSTRAP_SAVE="${BOOTSTRAP_SAVE:-false}" bash -e -c '
           cd $DK_OPENWRT
           umask 022
           export FORCE_UNSAFE_CONFIGURE=1 CCACHE_MAXSIZE=3G CCACHE_NOHASHDIR=true CCACHE_COMPILERCHECK=content
@@ -289,11 +298,19 @@ jobs:
           fi
           started=$SECONDS
           status=0
+          # Never reuse cgo objects across toolchain/config changes. Go owns eviction within a generation.
+          go_cache=/compiler/go-build
+          if ! [ "$(cat "$go_cache/toolchain" 2>/dev/null)" = "${TC_KEY:?}" ]; then
+            rm -rf -- "$go_cache"
+            mkdir -p "$go_cache"
+            echo "$TC_KEY" > "$go_cache/toolchain"
+          fi
           command python3 /cache-scripts/build_timing.py "$$" &
           sampler=$!
           # Only the parent should report stats, even if the sampler stops before exec.
           trap "$CCACHE -d /ghcache -sz ||:" EXIT
-          make -j"$workers" || make -j1 V=s || status=$?
+          make -j"$workers" GO_BUILD_CACHE_DIR="$go_cache" ||
+            make -j1 V=s GO_BUILD_CACHE_DIR="$go_cache" || status=$?
           kill "$sampler" 2>/dev/null || :
           wait "$sampler" || :
           printf "Build timing: world=%ss status=%s\n" "$((SECONDS - started))" "$status"

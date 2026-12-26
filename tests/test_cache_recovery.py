@@ -251,6 +251,7 @@ else: sys.exit(99)
             [ "$FAIL" != image ] || return 17
         }
         python3() {
+            mkdir -p "$4"
             touch "$3"
             if [ "$3" = ccache ]; then read -r < sync; else echo ready > builder; echo ready > sync; fi
             echo "matched-key=$3"
@@ -279,7 +280,7 @@ else: sys.exit(99)
         for kind, name in (('dl', 'Build container image and extract rolling caches'),
                            ('toolchain', 'Extract toolchain cache'), ('bootstrap', 'Extract compiler bootstrap')):
             with self.subTest(kind=kind):
-                destination = {'ccache': 'ghcache', 'dl': 'dlcache', 'toolchain': 'source', 'bootstrap': 'source'}[kind]
+                destination = {'ccache': 'compiler', 'dl': 'dlcache', 'toolchain': 'source', 'bootstrap': 'source'}[kind]
                 cachedir = {'ccache': 'ccarchive', 'dl': 'dlarchive', 'toolchain': 'tcarchive', 'bootstrap': 'tbarchive'}[kind]
                 root = self.base / destination
                 root.mkdir(exist_ok=True)
@@ -311,7 +312,7 @@ else: sys.exit(99)
                 self.assertEqual(fields['hit'], 'false')
                 self.assertEqual(fields['matched-key'], '')
                 if kind == 'dl':
-                    self.assertEqual(list((self.base / 'ghcache').iterdir()), [])
+                    self.assertEqual(list((self.base / 'compiler/ccache').iterdir()), [])
                     self.assertEqual(list((self.base / 'ccarchive').iterdir()), [])
 
     def test_production_exact_restore_only_allows_saves_on_inventory_confirmed_miss(self):

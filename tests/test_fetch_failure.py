@@ -53,6 +53,7 @@ class FetchFailureTests(unittest.TestCase):
             base = Path(directory)
             remote, source, record = base / 'remote', base / 'source', base / 'record'
             history(remote)
+            git(remote, 'config', 'uploadpack.allowFilter', 'true')
             commit(remote, 'one more official commit')
             record.mkdir()
             subprocess.run(['git', 'clone', '-q', '--depth=1', remote.as_uri(), str(source)], check=True)
@@ -62,6 +63,7 @@ class FetchFailureTests(unittest.TestCase):
                                     cwd=source, env=dict(os.environ, REPO_REF='master'),
                                     text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(git(source, 'config', 'remote.origin.partialclonefilter'), 'blob:none')
             self.assertEqual(git(source, 'rev-parse', '--is-shallow-repository'), 'false')
             self.assertEqual(git(source, 'rev-parse', '--abbrev-ref', 'HEAD'), 'master')
             self.assertEqual(git(source, 'rev-parse', '--abbrev-ref', '@{u}'), 'origin/master')

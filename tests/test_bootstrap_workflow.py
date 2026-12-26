@@ -48,7 +48,7 @@ class BootstrapWorkflowTests(unittest.TestCase):
                 cc.write_text('#!/bin/bash\nprintf "ccache %s\\n" "$*" >> "$LOG"\n')
                 cc.chmod(0o755)
                 values = {'steps.tb_repair.outputs.save': 'true', 'steps.tc_restore.outputs.hit': 'false' if recheck == 'true' else 'true',
-                          'steps.tb_restore.outputs.hit': 'false' if save == 'true' else 'true',
+                          'steps.inputs.outputs.key': 'tc', 'steps.tb_restore.outputs.hit': 'false' if save == 'true' else 'true',
                           'steps.tb_inputs.outputs.key': 'tb-v1-mx4200-arm64-test'}
                 env = dict(os.environ, **render_env(item, values), DK_OPENWRT=tmp,
                            LOG=str(root / 'calls'), PACK_STATUS=str(pack_status),
@@ -60,16 +60,16 @@ class BootstrapWorkflowTests(unittest.TestCase):
                   [[ "$*" == tools/ccache/compile* ]] || return "$MAIN_STATUS"
                 }
                 python3() { printf 'pack %s\\n' "$*" >> "$LOG"; return "$PACK_STATUS"; }
-                rm() { printf 'remove failed archive\\n' >> "$LOG"; }
+                rm() { if [ "$1" = -rf ]; then command rm "$@"; return; fi; printf 'remove failed archive\\n' >> "$LOG"; }
                 export -f docker_exec make python3 rm
                 '''
-                result = subprocess.run(['bash', '-eo', 'pipefail', '-c', prefix + block], env=env,
+                result = subprocess.run(['bash', '-eo', 'pipefail', '-c', prefix + block.replace('/compiler/', tmp + '/compiler/')], env=env,
                                         text=True, capture_output=True)
                 self.assertEqual(result.returncode, main_status, result.stderr)
                 calls = (root / 'calls').read_text().splitlines()
                 bootstrap = [i for i, line in enumerate(calls) if line.startswith('make tools/ccache/compile')]
                 packed = [i for i, line in enumerate(calls) if line.startswith('pack ')]
-                world = next(i for i, line in enumerate(calls) if re.match(r'make -j[0-9]+$', line))
+                world = next(i for i, line in enumerate(calls) if re.match(r'make -j[0-9]+ GO_BUILD_CACHE_DIR=.+$', line))
                 self.assertEqual(bool(bootstrap), recheck == 'true')
                 self.assertEqual(bool(packed), save == 'true')
                 if packed:

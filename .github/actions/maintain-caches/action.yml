@@ -9,7 +9,7 @@ runs:
         RESTORED_DL_KEY: ${{ env.MATCHED_DL_KEY }}
       shell: bash -e {0}
       run: |
-        docker_exec DK python3 /cache-scripts/cache.py ccache /ghcache /ccarchive unused &
+        docker_exec DK python3 /cache-scripts/cache.py ccache /compiler /ccarchive unused &
         cc_pid=$!
         if ! change=$(sudo python3 scripts/dlcache.py check dlcache "$RUNNER_TEMP/dlcache-before.json" --restored "${RESTORED_DL_KEY:-}"); then
           echo '::warning::Download cache comparison failed; skipping its save.'

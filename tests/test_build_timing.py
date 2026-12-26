@@ -49,7 +49,7 @@ class BuildTimingTests(unittest.TestCase):
                     cc.write_bytes(stub.read_bytes())
                     cc.chmod(0o755)
                 values = {'steps.tc_restore.outputs.hit': 'true' if hot else 'false',
-                          'steps.tb_restore.outputs.hit': 'true',
+                          'steps.inputs.outputs.key': 'tc', 'steps.tb_restore.outputs.hit': 'true',
                           'steps.tb_inputs.outputs.key': 'tb-fixture'}
                 env = dict(os.environ, **render_env(item, values), DK_OPENWRT=tmp,
                            PRE=str(pre), MAIN=str(main), FALLBACK=str(fallback),
@@ -69,7 +69,7 @@ class BuildTimingTests(unittest.TestCase):
                 }
                 export -f docker_exec make nproc
                 '''
-                result = subprocess.run(['bash', '-eo', 'pipefail', '-c', prefix + block],
+                result = subprocess.run(['bash', '-eo', 'pipefail', '-c', prefix + block.replace('/compiler/', tmp + '/compiler/')],
                                         env=env, text=True, capture_output=True)
                 expected = pre or (fallback if main else 0)
                 self.assertEqual(result.returncode, expected, result.stderr)

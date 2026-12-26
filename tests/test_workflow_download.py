@@ -204,7 +204,7 @@ download:
                 if status:
                     continue
                 executed.append(item['name'])
-                result = subprocess.run(['bash', '-eo', 'pipefail', '-c', PREFIX + render(item['run'], values)],
+                result = subprocess.run(['bash', '-eo', 'pipefail', '-c', PREFIX + render(item['run'], values).replace('/compiler/', tmp + '/compiler/')],
                                         cwd=root, env=dict(env, **render_env(item, values)),
                                         text=True, capture_output=True)
                 status = result.returncode

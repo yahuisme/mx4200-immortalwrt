@@ -11,7 +11,7 @@ from revision_fixture import history, commit, git, revision
 class RevisionLogTests(unittest.TestCase):
     def test_nested_prepare_logs_and_failures(self):
         block = render(step('inputs')['run'], {})
-        for phase in ('', 'fetch', 'git-access', 'feed-revision', 'feed-root', 'link-bin', 'link-dl', 'update', 'install', 'custom', 'go-floor', 'defconfig', 'defaults'):
+        for phase in ('', 'fetch', 'git-access', 'feed-revision', 'feed-root', 'link-bin', 'link-dl', 'update', 'install', 'custom', 'go-floor', 'go-hook', 'defconfig', 'defaults'):
             with self.subTest(phase=phase), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 source = base / 'source'
@@ -84,6 +84,7 @@ class RevisionLogTests(unittest.TestCase):
                 python3() {
                   case "$1" in
                     */check_go.py) [ "$FAIL" != go-floor ] || return 19;;
+                    */go_host.py) [ "$1 $2" = "/cache-scripts/go_host.py prepare" ] && [ "$FAIL" != go-hook ] || return 19;;
                     */check_defaults.py) [ "$FAIL" != defaults ] || return 19;;
                     */cache.py) printf 'key\\n' >> "$LOG"; printf 'fixture-key\\n';;
                     *) printf 'Unexpected Python helper: %s\\n' "$1" >&2; return 99;;
