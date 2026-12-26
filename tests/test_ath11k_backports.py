@@ -18,18 +18,11 @@ class Ath11kBackports(unittest.TestCase):
         self.patches = self.recipe / 'patches/ath11k'
         self.patches.mkdir(parents=True)
         self.makefile = self.recipe / 'Makefile'
-        self.original = f'PKG_SOURCE_VERSION:=7.2\nPKG_HASH:={hook.SOURCE_HASH}\nPKG_RELEASE:=15\n'
+        self.original = f'PKG_SOURCE_VERSION:=7.2\nPKG_HASH:={hook.SOURCE_HASH}\nPKG_RELEASE:=24\n'
         self.makefile.write_text(self.original)
         self.native = self.patches / '984-native.patch'
         self.native.write_text('native input\n')
-        legacy = hook.chain_hash([self.native])
-        self.native.write_text('new native input\n')
-        current = hook.chain_hash([self.native])
-        self.native.write_text('native input\n')
-        self.lock = patch.dict(hook.RELEASES, {
-            release: (local, current if release in ('22', '24') else legacy)
-            for release, (local, _) in hook.RELEASES.items()
-        })
+        self.lock = patch.object(hook, 'ATH11K_CHAIN_HASH', hook.chain_hash([self.native]))
         self.lock.start()
         self.addCleanup(self.lock.stop)
         self.predecessors = patch.object(hook, 'check_predecessors')
@@ -45,7 +38,7 @@ class Ath11kBackports(unittest.TestCase):
                                       '995-low-memory-rings-27483.patch'))
         for _ in range(2):
             hook.prepare(self.root)
-            self.assertEqual(self.makefile.read_text(), self.original.replace(':=15', ':=18'))
+            self.assertEqual(self.makefile.read_text(), self.original.replace(':=24', ':=26'))
             self.assertEqual(self.native.read_text(), 'native input\n')
             self.assertEqual({p.name for p in self.patches.iterdir()}, {self.native.name, *hook.PAYLOAD})
             for name in hook.PAYLOAD:
@@ -54,27 +47,18 @@ class Ath11kBackports(unittest.TestCase):
     def test_old_two_patch_release_is_rejected_without_writes(self):
         for name in hook.PAYLOAD[:2]:
             (self.patches / name).write_bytes((hook.PATCH_DIR / name).read_bytes())
-        self.makefile.write_text(self.original.replace(':=15', ':=16'))
+        self.makefile.write_text(self.original.replace(':=24', ':=16'))
         before = {p: p.read_bytes() for p in self.recipe.rglob('*') if p.is_file()}
         with self.assertRaisesRegex(ValueError, 'partial backport'):
             hook.prepare(self.root)
         self.assertEqual(before, {p: p.read_bytes() for p in self.recipe.rglob('*') if p.is_file()})
 
-    def test_snapshot_release_20_installs_release_21_and_rejects_other_states(self):
-        native = self.original.replace('PKG_RELEASE:=15', 'PKG_RELEASE:=20')
-        self.makefile.write_text(native)
-        hook.prepare(self.root)
-        expected = native.replace('PKG_RELEASE:=20', 'PKG_RELEASE:=21')
-        for _ in range(2):
-            self.assertEqual(self.makefile.read_text(), expected)
-            for name in hook.PAYLOAD:
-                self.assertEqual((self.patches / name).read_bytes(), (hook.PATCH_DIR / name).read_bytes())
-            hook.prepare(self.root)
-
-        for release, selected in ((20, hook.PAYLOAD), (22, hook.PAYLOAD),
-                                  (21, hook.PAYLOAD[:3]), (21, ()), (23, ()), (24, hook.PAYLOAD), (25, ()), (26, ())):
-            with self.subTest(release=release, payload=selected):
-                self.makefile.write_text(native.replace(':=20', f':={release}'))
+    def test_retired_or_mismatched_releases_reject_without_writes(self):
+        for release, selected in ((15, ()), (20, ()), (22, ()), (18, hook.PAYLOAD),
+                                  (21, hook.PAYLOAD), (23, hook.PAYLOAD), (24, hook.PAYLOAD),
+                                  (25, ()), (25, hook.PAYLOAD), (26, ())):
+            with self.subTest(release=release, installed=bool(selected)):
+                self.makefile.write_text(self.original.replace(':=24', f':={release}'))
                 for name in hook.PAYLOAD:
                     path = self.patches / name
                     if name in selected:
@@ -87,23 +71,16 @@ class Ath11kBackports(unittest.TestCase):
                 self.assertEqual(before, {p: p.read_bytes() for p in self.recipe.rglob('*') if p.is_file()})
 
     def test_native_chain_must_match_release_before_install_and_on_repeat(self):
-        for release, local, content, other in (
-                (20, 21, 'native input\n', 'new native input\n'),
-                (22, 23, 'new native input\n', 'native input\n'),
-                (24, 26, 'new native input\n', 'native input\n')):
-            self.makefile.write_text(self.original.replace(':=15', f':={release}'))
-            for installed in (False, True):
-                with self.subTest(release=release, installed=installed):
-                    self.native.write_text(other)
-                    before = {p: p.read_bytes() for p in self.recipe.rglob('*') if p.is_file()}
-                    with self.assertRaisesRegex(ValueError, 'unreviewed ath11k patch chain'):
-                        hook.prepare(self.root)
-                    self.assertEqual(before, {p: p.read_bytes() for p in self.recipe.rglob('*') if p.is_file()})
-                    self.native.write_text(content)
+        for installed in (False, True):
+            with self.subTest(installed=installed):
+                self.native.write_text('changed input\n')
+                before = {p: p.read_bytes() for p in self.recipe.rglob('*') if p.is_file()}
+                with self.assertRaisesRegex(ValueError, 'unreviewed ath11k patch chain'):
                     hook.prepare(self.root)
-                    self.assertEqual(self.makefile.read_text(), self.original.replace(':=15', f':={local}'))
-            for name in hook.PAYLOAD:
-                (self.patches / name).unlink()
+                self.assertEqual(before, {p: p.read_bytes() for p in self.recipe.rglob('*') if p.is_file()})
+                self.native.write_text('native input\n')
+                hook.prepare(self.root)
+                self.assertEqual(self.makefile.read_text(), self.original.replace(':=24', ':=26'))
 
     def test_qualified_recipe_assignments_rejected_before_writes_or_repeat_acceptance(self):
         for field, statement in (
@@ -132,7 +109,7 @@ class Ath11kBackports(unittest.TestCase):
             for selected in combinations(hook.PAYLOAD, length):
                 for release in ('15', '16', '17', '18', '22', '23', '24', '25', '26'):
                     with self.subTest(selected=selected, release=release):
-                        self.makefile.write_text(self.original.replace(':=15', ':=' + release))
+                        self.makefile.write_text(self.original.replace(':=24', ':=' + release))
                         for name in selected:
                             (self.patches / name).write_bytes((hook.PATCH_DIR / name).read_bytes())
                         before = {p: p.read_bytes() for p in self.recipe.rglob('*') if p.is_file()}
@@ -155,7 +132,7 @@ class Ath11kBackports(unittest.TestCase):
                         path.symlink_to(hook.PATCH_DIR / name)
                     with self.assertRaisesRegex(ValueError, 'ath11k'):
                         hook.prepare(self.root)
-                    self.assertIn('PKG_RELEASE:=18\n', self.makefile.read_text())
+                    self.assertIn('PKG_RELEASE:=26\n', self.makefile.read_text())
                     self.assertEqual(path.is_symlink(), kind == 'symlink')
                     path.unlink()
                     path.write_bytes(original)
@@ -168,16 +145,11 @@ class Ath11kBackports(unittest.TestCase):
         self.lock.stop()  # Exercise the production guard, not the synthetic lock.
         self.predecessors.stop()
         native = self.makefile.read_text()
-        releases = {'PKG_RELEASE:=15': ('PKG_RELEASE:=18', 53),
-                    'PKG_RELEASE:=20': ('PKG_RELEASE:=21', 53),
-                    'PKG_RELEASE:=22': ('PKG_RELEASE:=23', 54),
-                    'PKG_RELEASE:=24': ('PKG_RELEASE:=26', 54)}
-        release, = hook.assignments(native, 'PKG_RELEASE')
-        local, count = releases[release]
+        self.assertEqual(hook.assignments(native, 'PKG_RELEASE'), ['PKG_RELEASE:=24'])
         for _ in range(2):
             hook.prepare(self.root)
-            self.assertEqual(self.makefile.read_text(), native.replace(release + '\n', local + '\n'))
-            self.assertEqual(len(list(self.patches.glob('*.patch'))), count)
+            self.assertEqual(self.makefile.read_text(), native.replace('PKG_RELEASE:=24\n', 'PKG_RELEASE:=26\n'))
+            self.assertEqual(len(list(self.patches.glob('*.patch'))), 54)
             for name in hook.PAYLOAD:
                 self.assertEqual((self.patches / name).read_bytes(), (hook.PATCH_DIR / name).read_bytes())
 
@@ -286,7 +258,7 @@ class Ath11kBackports(unittest.TestCase):
                 if case == 'native':
                     self.native.write_text('drift\n')
                 elif case == 'recipe':
-                    self.makefile.write_text(self.original.replace(':=15', ':=18'))
+                    self.makefile.write_text(self.original.replace(':=24', ':=26'))
                 elif case == 'source':
                     self.makefile.write_text(self.original.replace(':=7.2', ':=unknown'))
                 elif case == 'hash':

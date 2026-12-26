@@ -113,17 +113,19 @@ if active.count(start) != 1 or active.count(end) != 1:
     raise SystemExit('Unsupported wireless generator template')
 first = active.index(start) + len(start)
 last = active.index(end, first)
-block = text[first:last]
+block = text[first:last].split('\n')
 default_ssid = '${mx4300_ssid ? "MX4300" : ' + json.dumps(ssid, ensure_ascii=False) + '}'
 for name, native, val in (('ssid', '${defaults?.ssid || "ImmortalWrt"}', default_ssid),
                           ('encryption', '${defaults?.encryption || encryption}', 'psk2+ccmp'),
                           ('key', '${defaults?.key || ""}', key)):
     prefix = 'set ${si}.' + name + '='
     label = f'failed to set default wireless {name}'
-    if sum(line.lstrip().startswith(prefix) for line in block.splitlines()) != 1:
+    matches = [i for i, line in enumerate(block) if line.lstrip().startswith(prefix)]
+    target = f"{prefix}'{val}'"
+    if len(matches) != 1 or block[matches[0]] not in (f"{prefix}'{native}'", target):
         raise SystemExit(f'Unsupported source boundary: {label}')
-    block = replace_line(block, f"{prefix}'{native}'", f"{prefix}'{val}'", label)
-updates[path] = text[:first] + block + text[last:]
+    block[matches[0]] = target
+updates[path] = text[:first] + '\n'.join(block) + text[last:]
 
 path, text = read('package/base-files/files/bin/config_generate')
 old = '\t\t\t\tlan) ipad=${ipaddr:-"192.168.1.1"} ;;'
