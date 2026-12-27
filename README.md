@@ -6,19 +6,18 @@
 
 ## 固件下载
 
-[下载固件](https://github.com/yahuisme/mx4200-immortalwrt/releases) · [首次刷机](linksys-first-flash.md) · [日常升级](linksys-first-flash.md#4-登录与日常升级) · [HomeWRK U 盘救援](linksys-first-flash.md#u-盘救援)
+[下载固件](https://github.com/yahuisme/mx4200-immortalwrt/releases) · **[首次刷机](linksys-first-flash.md)** · [日常升级](linksys-first-flash.md#日常升级) · [HomeWRK U 盘救援](linksys-first-flash.md#u-盘救援)
 
-**先核对机型和硬件版本，再按文件名中的机型标识选包。** 首装需要同一次发布的两个文件，日常升级只需本机的 `squashfs-sysupgrade.bin`。
+按机型和硬件版本核对文件名。首装下载同次发布的两个文件，日常升级只需 `squashfs-sysupgrade.bin`。
 
 | 机型 | 发布组 | 机型标识 | 首装文件（按使用顺序） |
 | --- | --- | --- | --- |
-| MX4200 v1 | MX4200 | `linksys_mx4200v1` | `factory.bin` → `sysupgrade.bin` |
-| MX4200 v2 | MX4200 | `linksys_mx4200v2` | `factory.bin` → `sysupgrade.bin` |
-| MX4300 | MX4300 | `linksys_mx4300` | `factory.bin` → `sysupgrade.bin` |
-| HomeWRK | MX4300 | `linksys_homewrk` | `initramfs-uImage.itb` → `sysupgrade.bin` |
+| [MX4200 v1](linksys-first-flash.md#2-mx4200--mx4300-安装) | MX4200 | `linksys_mx4200v1` | `factory.bin` → `sysupgrade.bin` |
+| [MX4200 v2](linksys-first-flash.md#2-mx4200--mx4300-安装) | MX4200 | `linksys_mx4200v2` | `factory.bin` → `sysupgrade.bin` |
+| [MX4300](linksys-first-flash.md#2-mx4200--mx4300-安装) | MX4300 | `linksys_mx4300` | `factory.bin` → `sysupgrade.bin` |
+| [HomeWRK](linksys-first-flash.md#3-homewrk-安装) | MX4300 | `linksys_homewrk` | `initramfs-uImage.itb` → `sysupgrade.bin` |
 
-- [MX4200 / MX4300](linksys-first-flash.md#2-mx4200--mx4300-安装)：先从原厂后台刷入，再用 LuCI 写入另一分区。
-- [HomeWRK](linksys-first-flash.md#3-homewrk-安装)：首次安装需拆机接 TTL，通过 U 盘或 TFTP 启动官方稳定版临时系统，再用 LuCI 刷入正式固件。**无需下载 `factory.ubi`，不要将它上传到 LuCI。**
+HomeWRK 首装需拆机接 TTL。部分贴有 HomeWRK 标签的设备实际为 MX4300，请先核对原厂后台或启动日志。**不要向 LuCI 上传 `factory.ubi`。**
 
 ## 固件特性
 
@@ -41,14 +40,14 @@ Aurora 主题、配置应用和中文包可通过 [Aurora 项目的签名 APK �
 
 ## 默认设置
 
-首次安装或不保留配置升级后生效。登录后请立即设置管理员密码并修改 Wi-Fi 密码。
+适用于全新安装或不保留配置的升级。首次登录请设置管理员密码并修改 Wi-Fi 密码。
 
 - 管理地址：[192.168.10.1](http://192.168.10.1/)
 - 登录账号：`root`，初始密码留空
 - Wi-Fi 密码：`12345678`
 - Wi-Fi 名称：MX4200 v1 / v2 为 `MX4200`，MX4300 和 HomeWRK 为 `MX4300`
 
-首启时识别到完整三频布局才会应用无线预设。默认区域为 `US`，请按所在地法规调整。配置功率不代表实测值。
+首次启动时检测到全部三个频段才会应用下表预设。请按当地法规调整区域（默认 `US`）。功率为配置值，非实测值。
 
 | 项目 | 2.4 GHz | 5 GHz 低段 | 5 GHz 高段 |
 | --- | --- | --- | --- |

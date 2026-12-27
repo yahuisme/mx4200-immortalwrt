@@ -4,8 +4,8 @@
 
 | Current setup | Procedure |
 | --- | --- |
-| MX4200 v1/v2 or MX4300 running stock firmware | [Start in the stock web interface, then flash the other slot in LuCI](#2-install-on-mx4200-or-mx4300) |
-| HomeWRK, first installation | [Open the case, connect a TTL adapter and boot a temporary system](#3-install-on-homewrk) |
+| MX4200 v1/v2 or MX4300 running stock firmware | [Install from the stock interface, then upgrade in LuCI](#2-install-on-mx4200-or-mx4300) |
+| HomeWRK, first installation | [Connect TTL and choose USB or TFTP](#3-install-on-homewrk) |
 | HomeWRK with USB-first boot already enabled and a working U-Boot | [USB recovery](#usb-recovery) |
 | Already running this project's firmware with access to LuCI | [Routine upgrades](#routine-upgrades) using only `sysupgrade.bin` |
 
@@ -16,7 +16,7 @@
 >
 > Some units labeled HomeWRK are actually MX4300 devices. [Identify your model](https://openwrt.org/toh/linksys/mx4300#before_installation) using the stock web interface or stock boot log, not the model shown by the temporary system. If you cannot confirm the model, do not change boot settings or flash anything.
 
-For a first installation or USB recovery, download **two files from the same release** on the [Releases page](https://github.com/yahuisme/mx4200-immortalwrt/releases): `squashfs-sysupgrade.bin` and the file in the last column below. Both filenames must contain your model identifier.
+Download `squashfs-sysupgrade.bin` from [Releases](https://github.com/yahuisme/mx4200-immortalwrt/releases). For installation or USB recovery, also get the file below from the same release. Check the model identifier in each filename.
 
 | Model | Release group | Filename identifier | Additional file |
 | --- | --- | --- | --- |
@@ -39,13 +39,13 @@ Compare each `Hash` with the SHA-256 digest for the same file under **Assets** o
 
 **First installation and recovery erase your settings.** Save any settings you need first. Keep power and Ethernet connected throughout flashing. Never force an image that fails validation.
 
-Before installation, unplug the WAN cable and turn off Wi-Fi on the PC. Connect the PC directly to a LAN port and set it to obtain its IP address and DNS automatically. Only TFTP requires a temporary static IP address.
+Get the tools for your route and save this guide offline. Before installation, unplug the WAN cable and turn off Wi-Fi on the PC. Connect the PC directly to a LAN port and set it to obtain its IP address and DNS automatically. Only TFTP requires a temporary static IP address.
 
 ## 2. Install on MX4200 or MX4300
 
 ### Flash from the stock web interface
 
-[Check your model and files](#1-download-the-firmware) first, then connect directly to a LAN port.
+[Check the model, verify both files and save your settings](#1-download-the-firmware). Stay connected directly to LAN.
 
 1. Sign in to the stock web interface, usually at `192.168.1.1`. If it does not open, check the Ethernet adapter's default gateway.
 2. Click **CA** at the bottom of the page, then **Connectivity**. If you cannot find the upload form, open `https://<router-IP>/fwupdate.html` using your router's IP address.
@@ -62,16 +62,14 @@ Before installation, unplug the WAN cable and turn off Wi-Fi on the PC. Connect 
 
 ## 3. Install on HomeWRK
 
-First installation requires opening the case and connecting a TTL serial adapter. [Check your model and files](#1-download-the-firmware), then choose one way to boot `initramfs-uImage.itb`:
+[Check the model, verify both files and save your settings](#1-download-the-firmware). Both methods require opening the case and connecting TTL. Choose one.
 
 - **USB (recommended):** Save a USB-first boot setting so you can recover later without reopening the case. You need a spare USB drive and [Rufus Portable](https://rufus.ie/en/).
 - **TFTP:** Boot over the network once without changing the boot order. You need [Tftpd64](https://github.com/PJO2/tftpd64/releases/).
 
 ### Prepare the tools
 
-You need a Windows PC, an Ethernet cable and a 3.3 V USB-to-TTL adapter. Install the adapter driver and download [PuTTY for Windows](https://www.chiark.greenend.org.uk/~sgtatham/putty/latest.html). Save this page offline so you can copy commands without internet access.
-
-Show file extensions in Windows. Do not extract or convert the temporary image.
+You need a Windows PC, an Ethernet cable and a 3.3 V USB-to-TTL adapter. Install the adapter driver and download [PuTTY for Windows](https://www.chiark.greenend.org.uk/~sgtatham/putty/latest.html). Save this guide and note the official stable version before disconnecting.
 
 ### Wiring and PuTTY settings
 
@@ -98,9 +96,11 @@ Parity:          None
 Flow control:    None
 ```
 
-Leave the router powered off. Once the serial cable is connected, follow [Option A: USB](#option-a-usb-recommended) or [Option B: TFTP](#option-b-tftp).
+Keep the router off.
 
 **Run the following commands only in the stock U-Boot serial console, not over SSH.** Copy one line at a time without a trailing newline. Check the echoed command before pressing Enter. Wait for success and the prompt before continuing. Stop if characters are missing or an unexpected error appears.
+
+After wiring, follow [Option A: USB (recommended)](#option-a-usb-recommended) or [Option B: TFTP](#option-b-tftp).
 
 ### Option A: USB (recommended)
 
@@ -109,7 +109,7 @@ Leave the router powered off. Once the serial cable is connected, follow [Option
 > [!WARNING]
 > Writing the image erases the entire USB drive. Back up its contents first. Check the model and capacity to avoid selecting your PC's internal drive.
 
-1. Make a copy of the temporary image and rename the copy to `initramfs.img`. Do not extract it or simply copy the file onto the USB drive.
+1. Show file extensions in Windows. Copy the verified `initramfs-uImage.itb` and rename the copy to `initramfs.img`. Do not extract it or simply copy the file onto the USB drive.
 2. Insert the drive, run Rufus as administrator and select the correct USB device.
 3. Press **Alt+M** to toggle **Ignore boot marker**. If the status says it is disabled, press the shortcut again and verify that it is enabled.
 4. Select `initramfs.img` and click **START**. If prompted, choose **Write in DD Image mode**. If Windows asks to format the drive after writing, click **Cancel**.
@@ -165,7 +165,7 @@ Check the serial log to confirm that the temporary system boots automatically fr
 
 ### Option B: TFTP
 
-Create `C:\tftp`. Copy only the temporary image into it and rename the copy to `initramfs-uImage.itb`.
+Show file extensions in Windows. Create `C:\tftp`. Copy only the temporary image into it and rename the copy to `initramfs-uImage.itb`.
 
 #### Ethernet adapter
 
@@ -231,9 +231,9 @@ The temporary and installed systems use different addresses. If the page is stil
 
 ### USB recovery
 
-Only use this on a HomeWRK with USB-first boot already enabled and a working U-Boot. You do not need to reconnect TTL or repeat the boot setup.
+Only use this on a HomeWRK with USB-first boot already enabled and a working U-Boot. No TTL connection is needed. **Recovery erases settings. Save them first if possible.**
 
-1. [Verify the model and files](#1-download-the-firmware). Prepare the [USB boot drive](#prepare-the-usb-drive) and the matching upgrade image.
+1. [Verify the model and files](#1-download-the-firmware). Note the official stable version. Use [Rufus Portable](https://rufus.ie/en/) to [prepare the USB drive](#prepare-the-usb-drive).
 2. Unplug WAN and turn off Wi-Fi on the PC. Power off the router, insert the USB drive and power it back on.
 3. Go directly to [Install the firmware in LuCI](#install-the-firmware-in-luci). **Do not flash if you cannot confirm the temporary system is running.**
 
@@ -254,15 +254,17 @@ To switch to USB:
 
 ## 4. Sign in and upgrade
 
-After a first installation or an upgrade without retained settings, renew the PC's IP address. Sign in at `192.168.10.1` as `root` with a blank password. Set the administrator and Wi-Fi passwords before reconnecting WAN.
+After installation, recovery or an upgrade without settings, renew the PC's IP address. Sign in at `192.168.10.1` as `root` with a blank password. Check the model and version. Set the administrator and Wi-Fi passwords before reconnecting WAN.
 
 ### Routine upgrades
 
-1. Download the `sysupgrade.bin` for your exact model and hardware revision from [Releases](https://github.com/yahuisme/mx4200-immortalwrt/releases) and [verify the file](#verify-the-files).
+For devices running this firmware with access to LuCI.
+
+1. Download `squashfs-sysupgrade.bin` for your [model and revision](#1-download-the-firmware) and [verify the file](#verify-the-files).
 2. Under **System → Backup / Flash Firmware**, back up your configuration, then upload the image.
 3. We recommend clearing **Keep settings and retain the current configuration**, especially when moving from a stable release to Snapshot.
 4. Never force an image that fails validation. After validation succeeds, confirm and wait for the automatic restart. Keep power connected.
-5. If you kept settings, sign in at the previous address. Otherwise, the address, passwords and Wi-Fi revert to the [defaults](README.en.md#default-settings). Set new passwords.
+5. If you kept settings, sign in at the previous address and check the version. Otherwise, follow the [first login steps](#4-sign-in-and-upgrade). See [default settings](README.en.md#default-settings).
 
 ---
 

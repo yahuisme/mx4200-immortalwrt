@@ -8,17 +8,16 @@ Firmware for the Linksys MX4200 v1, MX4200 v2, MX4300 and HomeWRK, built from th
 
 [Download firmware](https://github.com/yahuisme/mx4200-immortalwrt/releases) · **[First installation](linksys-first-flash.en.md)** · [Routine upgrades](linksys-first-flash.en.md#routine-upgrades) · [HomeWRK USB recovery](linksys-first-flash.en.md#usb-recovery)
 
-**Check your model and hardware revision first.** Match the identifier in each filename to the table below. For a first installation, get both files from the same release. For a routine upgrade, you only need `squashfs-sysupgrade.bin` for your device.
+Match the model and revision to the identifier in **both** files from one release. For an upgrade, download only `squashfs-sysupgrade.bin`.
 
 | Model | Release group | Filename identifier | First installation, in order |
 | --- | --- | --- | --- |
-| MX4200 v1 | MX4200 | `linksys_mx4200v1` | `factory.bin` → `sysupgrade.bin` |
-| MX4200 v2 | MX4200 | `linksys_mx4200v2` | `factory.bin` → `sysupgrade.bin` |
-| MX4300 | MX4300 | `linksys_mx4300` | `factory.bin` → `sysupgrade.bin` |
-| HomeWRK | MX4300 | `linksys_homewrk` | `initramfs-uImage.itb` → `sysupgrade.bin` |
+| [MX4200 v1](linksys-first-flash.en.md#2-install-on-mx4200-or-mx4300) | MX4200 | `linksys_mx4200v1` | `factory.bin` → `sysupgrade.bin` |
+| [MX4200 v2](linksys-first-flash.en.md#2-install-on-mx4200-or-mx4300) | MX4200 | `linksys_mx4200v2` | `factory.bin` → `sysupgrade.bin` |
+| [MX4300](linksys-first-flash.en.md#2-install-on-mx4200-or-mx4300) | MX4300 | `linksys_mx4300` | `factory.bin` → `sysupgrade.bin` |
+| [HomeWRK](linksys-first-flash.en.md#3-install-on-homewrk) | MX4300 | `linksys_homewrk` | `initramfs-uImage.itb` → `sysupgrade.bin` |
 
-- [MX4200 / MX4300](linksys-first-flash.en.md#2-install-on-mx4200-or-mx4300): Start in the stock web interface, then use LuCI to flash the other firmware slot.
-- [HomeWRK](linksys-first-flash.en.md#3-install-on-homewrk): Open the case and connect a TTL serial adapter. Boot the official stable image into RAM from USB or via TFTP, then install this project's firmware in LuCI. **You do not need `factory.ubi`. Do not upload it to LuCI.**
+HomeWRK requires a TTL connection inside the case for first installation. Verify the model in the stock interface or boot log, not from the label alone. **Never upload `factory.ubi` to LuCI.**
 
 ## Features
 

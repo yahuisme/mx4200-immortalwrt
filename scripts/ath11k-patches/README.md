@@ -2,12 +2,14 @@
 
 仅用于 MX4200 v1 / v2、MX4300 和 HomeWRK 的正式固件。HomeWRK 通过 U 盘或 TFTP 启动的临时系统使用官方原版镜像。
 
-- `990` · [OpenWrt #24254](https://github.com/openwrt/openwrt/pull/24254)：为每个 RXDMA 环单独缓存页片段，覆盖普通接收和监控状态缓冲，不改中断处理。
-- `991` · [OpenWrt #26866](https://github.com/openwrt/openwrt/pull/26866)：仅关闭 802.11s Mesh 接口的发送端 A-MSDU 聚合，用于改善与 MT7996 的互通，不影响普通 AP。
-- `992` · [OpenWrt #25520](https://github.com/openwrt/openwrt/pull/25520)（`70884abbf63c`）：拒绝同一射频跨 BSS 的重复站点地址。同一射频内切换 BSS 前需先清除旧关联，不影响不同射频。
-- `993` · [OpenWrt #24713](https://github.com/openwrt/openwrt/pull/24713)：用 `kmalloc` 分配 CE 接收缓冲，与 `990` 处理的接收路径不同。
-- `994` · [OpenWrt #27480](https://github.com/openwrt/openwrt/pull/27480)：首次启用监听模式时才填充专用接收缓冲，重复启用时复用已有缓冲。
-- `995` · [OpenWrt #27483](https://github.com/openwrt/openwrt/pull/27483)：内核管理的总内存不超过 512 MiB 时缩小 TX 完成、REO 目的、RXDMA 补充和监听状态环。超过该阈值时沿用原尺寸。
+| 编号 | 用途 | 来源 |
+| --- | --- | --- |
+| `990` | 为每个 RXDMA 环单独缓存页片段，覆盖普通接收和监控状态缓冲，不改中断处理 | [OpenWrt #24254](https://github.com/openwrt/openwrt/pull/24254) |
+| `991` | 仅关闭 802.11s Mesh 接口的发送端 A-MSDU 聚合，用于改善与 MT7996 的互通，不影响普通 AP | [OpenWrt #26866](https://github.com/openwrt/openwrt/pull/26866) |
+| `992` | 拒绝同一射频跨 BSS 的重复站点地址。同一射频内切换 BSS 前需先清除旧关联，不影响不同射频 | [OpenWrt #25520](https://github.com/openwrt/openwrt/pull/25520)（`70884abbf63c`） |
+| `993` | 用 `kmalloc` 分配 CE 接收缓冲，与 `990` 处理的接收路径不同 | [OpenWrt #24713](https://github.com/openwrt/openwrt/pull/24713) |
+| `994` | 首次启用监听模式时才填充专用接收缓冲，重复启用时复用已有缓冲 | [OpenWrt #27480](https://github.com/openwrt/openwrt/pull/27480) |
+| `995` | 内核管理的总内存不超过 512 MiB 时缩小 TX 完成、REO 目的、RXDMA 补充和监听状态环。超过该阈值时沿用原尺寸 | [OpenWrt #27483](https://github.com/openwrt/openwrt/pull/27483) |
 
 补丁在原生 ath11k 补丁之后应用，顺序与输入校验见[构建脚本](../ath11k_backports.py)。
 
