@@ -134,6 +134,7 @@ jobs:
           cp $DK_PROFILE/config.diff .config
           echo "CONFIG_CCACHE_DIR=\"/ghcache\"" >> .config
           cp -r "$DK_PROFILE/files/" .
+          git -C feeds/luci apply /cache-scripts/luci-overview.patch
           # Prepare signed external APKs and device defaults before defconfig.
           bash $DK_PROFILE/custom.sh
           python3 /cache-scripts/check_go.py "$DK_OPENWRT" /usr/lib/go
