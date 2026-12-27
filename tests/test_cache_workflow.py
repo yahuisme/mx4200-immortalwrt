@@ -86,6 +86,7 @@ class WorkflowTests(unittest.TestCase):
         block = step('Compile firmware')['run']
         for case, hot, pre, main, fallback, stats, expected in (
             ('cold', False, 0, 0, 0, 0, 0), ('hot', True, 0, 0, 0, 0, 0),
+            ('partial_key', True, 0, 0, 0, 0, 0),
             ('precompile_failure', False, 17, 0, 0, 0, 17),
             ('fallback_success', False, 0, 1, 0, 0, 0),
             ('final_failure', True, 0, 1, 23, 0, 23),
@@ -96,7 +97,8 @@ class WorkflowTests(unittest.TestCase):
                 base = Path(tmp)
                 objects = base / 'compiler/go-build'
                 objects.mkdir(parents=True)
-                (objects / 'toolchain').write_text('tc' if hot else 'old')
+                marker = 'tc\n' if hot else 'old\n'
+                (objects / 'toolchain').write_text('tc\x00\n' if case == 'partial_key' else marker)
                 (objects / 'entry').touch()
                 cc = base / 'staging_dir/host/bin/ccache'
                 cc.parent.mkdir(parents=True)
@@ -133,7 +135,7 @@ class WorkflowTests(unittest.TestCase):
                 calls = (base / 'calls').read_text().splitlines()
                 want = [] if hot else ['make tools/ccache/compile -j5']
                 if not pre:
-                    self.assertEqual((objects / 'entry').exists(), hot)
+                    self.assertEqual((objects / 'entry').exists(), hot and case != 'partial_key')
                     self.assertEqual((objects / 'toolchain').read_text().strip(), 'tc')
                     want += ['ccache -d /ghcache --zero-stats', f'make -j5 GO_BUILD_CACHE_DIR={objects}']
                     if main:

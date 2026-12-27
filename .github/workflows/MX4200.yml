@@ -300,7 +300,7 @@ jobs:
           status=0
           # Never reuse cgo objects across toolchain/config changes. Go owns eviction within a generation.
           go_cache=/compiler/go-build
-          if ! [ "$(cat "$go_cache/toolchain" 2>/dev/null)" = "${TC_KEY:?}" ]; then
+          if ! cmp -s "$go_cache/toolchain" - <<< "${TC_KEY:?}"; then
             rm -rf -- "$go_cache"
             mkdir -p "$go_cache"
             echo "$TC_KEY" > "$go_cache/toolchain"
