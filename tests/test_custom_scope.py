@@ -149,6 +149,9 @@ python3() {
             mirrors.parent.mkdir()
             mirror_bytes = b'{"@GNU":[\n "https://mirrors.ustc.edu.cn/gnu",\n "https://ftp.gnu.org/gnu"\n]}\n'
             mirrors.write_bytes(mirror_bytes)
+            ppe = root / 'target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_ppe_main.c'
+            ppe.parent.mkdir(parents=True)
+            ppe.write_bytes((ROOT / 'tests/fixtures/qca-ppe-setup.c').read_bytes())
             env = dict(os.environ, DK_OPENWRT=tmp, LOG=str(root / 'calls'),
                        HOMEWRK_HELPER=str(ROOT / 'scripts/homewrk_dts.py'),
                        REAL_EXTERNAL=str(ROOT / 'scripts/external_packages.py'))
@@ -183,11 +186,16 @@ python3() {
     return 99
 }
 '''
-            result = subprocess.run(['bash', '-euo', 'pipefail', '-c', boundary + CUSTOM.read_text()],
+            result = subprocess.run(['bash', '-euo', 'pipefail', '-c', boundary + CUSTOM.read_text().replace(
+                                        '/cache-scripts/qca-ppe-shared-lane.patch', str(ROOT / 'scripts/qca-ppe-shared-lane.patch'))],
                                     cwd=root, env=env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual((root / 'calls').read_text().splitlines(),
                              ['preflight', 'homewrk', 'ath11k', 'packages', 'prepare', 'settings'])
+            setup = ppe.read_text()
+            self.assertIn('mode != PHY_INTERFACE_MODE_PSGMII', setup)
+            self.assertIn('pcs->ops->pcs_config(', setup)
+            self.assertIn('ret = ppe_shared_lane_init(ds);\n\tif (ret)\n\t\treturn ret;', setup)
             self.assertTrue((root / '.external-packages.mk').is_file())
             self.assertFalse((root / '.custom-revisions.tsv').exists())
             selector = r'qcom,(?:ath11k-)?calibration-variant\s*=\s*"[^"]+";'

@@ -3,3 +3,4 @@
 *.defaults text eol=lf
 # Preserve exact upstream patch bytes, including whitespace in diff context.
 scripts/ath11k-patches/*.patch text eol=lf whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
+scripts/qca-ppe-shared-lane.patch text eol=lf whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
