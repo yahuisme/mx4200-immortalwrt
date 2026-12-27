@@ -1,5 +1,7 @@
 # Linksys MX4200 / MX4300 / HomeWRK 首次刷机与升级
 
+简体中文 | [English](linksys-first-flash.en.md)
+
 | 设备状态 | 操作 |
 | --- | --- |
 | MX4200 v1 / v2 或 MX4300 原厂系统 | [原厂网页刷入，再用 LuCI 写入另一分区](#2-mx4200--mx4300-安装) |

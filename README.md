@@ -1,5 +1,7 @@
 # MX4200 / MX4300 / HomeWRK ImmortalWrt
 
+简体中文 | [English](README.en.md)
+
 适用于 Linksys MX4200 v1、MX4200 v2、MX4300 和 HomeWRK。正式固件基于 [ImmortalWrt 官方 Snapshot 源码](https://github.com/immortalwrt/immortalwrt/tree/master)（`master` 分支）。
 
 ## 固件下载
