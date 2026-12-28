@@ -278,3 +278,17 @@ config, environment, external-path and Rust/all-host controls still execute in
 both contracts. Tests do not run make, conf/defconfig or a compiler. A retained
 source-only config fixture proves only these key boundaries, not a newly
 resolved final configuration, real bootstrap reuse, firmware or hardware.
+
+## Prebuilt Rust profile · ImmortalWrt `b84931d5`
+
+Run `52230372317` supplies the exact `final.config`. The two SHA-256 pins in
+`scripts/bootstrap_cache.py` bind its raw bytes and the post-custom inventory
+(including `toolchain/info.mk`, `include/rust-host-build.mk` and `include/rust-values.mk`).
+They authorize only the early host snapshot, not the full toolchain.
+
+With the generated external APK fragment, `make -rR -qp` on the inner build
+for `tools/ccache/compile` reaches 16 tools: ccache, cmake, expat, flock, libdeflate, libressl, meson, ninja, patch, pkgconf, sed, tar, xxhash, xz, zlib, zstd.
+Rust, cbindgen and corrosion consume early tools, not the reverse. None of
+these host producers loads a Rust makefile or prepares target kernel headers.
+A changed inventory or different Rust config stays toolchain-bound. Review
+both inputs and the expanded graph together before refreshing this pair.

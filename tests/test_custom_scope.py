@@ -152,10 +152,20 @@ python3() {
             ppe = root / 'target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_ppe_main.c'
             ppe.parent.mkdir(parents=True)
             ppe.write_bytes((ROOT / 'tests/fixtures/qca-ppe-setup.c').read_bytes())
-            env = dict(os.environ, DK_OPENWRT=tmp, LOG=str(root / 'calls'),
+            fw4 = root / 'package/network/config/firewall4'
+            (fw4 / 'patches').mkdir(parents=True)
+            (fw4 / 'Makefile').write_text('PKG_SOURCE_VERSION:=3722eadc088c3ab81389596ca9796112b436583a\n'
+                                         'PKG_MIRROR_HASH:=a95c6cfe419c7d4e22bda5608aa6e46c67dadc9c7096879702d614cc498759d0\n')
+            native = fw4 / 'patches/001-firewall4-add-support-for-fullcone-nat.patch'
+            native.write_text('native fixture')
+            env = dict(os.environ, DK_OPENWRT=tmp, DK_PROFILE=str(ROOT / 'user/default'), LOG=str(root / 'calls'),
                        HOMEWRK_HELPER=str(ROOT / 'scripts/homewrk_dts.py'),
                        REAL_EXTERNAL=str(ROOT / 'scripts/external_packages.py'))
             boundary = '''
+sha256sum() {
+    [ "$1" = "$DK_OPENWRT/package/network/config/firewall4/patches/001-firewall4-add-support-for-fullcone-nat.patch" ] || return 98
+    printf 'ce720c5a15bcbf200b8706307c268157a550144d33424acf3680cd092aeb0111  %s\\n' "$1"
+}
 bash() {
     case "$1" in
         /cache-scripts/packages.sh) [ "$2" = "$DK_OPENWRT" ] && printf 'packages\\n' >> "$LOG";;
@@ -192,6 +202,7 @@ python3() {
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual((root / 'calls').read_text().splitlines(),
                              ['preflight', 'homewrk', 'ath11k', 'packages', 'prepare', 'settings'])
+            self.assertEqual(native.read_bytes(), (ROOT / 'user/default/firewall4-fullcone.patch').read_bytes())
             setup = ppe.read_text()
             self.assertIn('mode != PHY_INTERFACE_MODE_PSGMII', setup)
             self.assertIn('pcs->ops->pcs_config(', setup)

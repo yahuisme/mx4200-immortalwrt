@@ -29,6 +29,10 @@ REVIEWED = {
     'f9f1cf3f890f21211a0cf1a0dfee0f8ba15cc252788d31c86e887e0bd6090db0',
     'a6008400054b94165035f5a07888725ef3505818f63f5ad07db380214de04f4e',
 }
+# Only the exact reviewed prebuilt-Rust profile may bypass the selector veto.
+PREBUILT_CONFIG = '6da175e121056ca5c60d709c1296232282ae1f85667de2fe8cd6c1dc22b2977d'
+PREBUILT_SOURCE = '915b3e6b9b4f50f72cc0ca9e222bba1b24209e252d10ef80b74feb8e3c8c468e'
+PREBUILT_INPUTS = ('toolchain/info.mk', 'include/rust-host-build.mk', 'include/rust-values.mk')
 FIXED_INPUTS = ('Makefile', 'rules.mk', 'package/Makefile', 'target/Makefile',
                 'toolchain/Makefile', *('include/' + name for name in (
                     'autotools.mk', 'cmake.mk', 'debug.mk', 'depends.mk', 'download.mk',
@@ -72,8 +76,8 @@ def serialized(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':')).encode()
 
 
-def inventory(root):
-    paths = set(root / name for name in FIXED_INPUTS)
+def inventory(root, extra=()):
+    paths = set(root / name for name in (*FIXED_INPUTS, *extra))
     # Aurora's rootfs helper includes this generated makefile at parse time.
     # Hash it when present; legacy/MX trees without it keep their existing lock.
     external = root / '.external-packages.mk'
@@ -149,10 +153,15 @@ def key(root, builder, tc_key):
     if any((root / name).exists() or (root / name).is_symlink() for name in ESCAPES):
         raise ValueError('unreviewed make/source escape')
     raw, values = configuration(root)
-    source = inventory(root)
-    independent = (source in REVIEWED
-                   and not any(values.get('CONFIG_' + name) for name in BOUND_SELECTORS)
-                   and values.get('CONFIG_RUST_TOOLCHAIN_HOST_PATH', '""') == '""')
+    if hashlib.sha256(raw).hexdigest() == PREBUILT_CONFIG:
+        source = inventory(root, PREBUILT_INPUTS)
+        independent = source == PREBUILT_SOURCE
+    else:
+        source = inventory(root)
+        # Native make treats even explicit n/m as nonempty.
+        independent = (source in REVIEWED
+                       and not any(values.get('CONFIG_' + name) for name in BOUND_SELECTORS)
+                       and values.get('CONFIG_RUST_TOOLCHAIN_HOST_PATH', '""') == '""')
     environment = {name: os.environ.get(name) for name in ENVIRONMENT}
     host = os.uname()
     data = ['bootstrap-v3', builder, [host.sysname, host.release, host.version, host.machine], str(root), EPOCH,

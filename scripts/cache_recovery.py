@@ -45,22 +45,32 @@ def clear_restored(kind, root):
         root.mkdir(parents=True, exist_ok=True)
 
 
-def validate_compiler_cache(root):
-    for name in ('ccache', 'go-build', 'go-host'):
-        path = root / name
-        if path.is_symlink() or (path.exists() and not path.is_dir()):
-            raise ValueError(f'invalid compiler cache directory: {path}')
-    for name in ('go-build/toolchain', 'go-host/key'):
-        path = root / name
-        if path.is_symlink() or (path.exists() and not path.is_file()):
-            raise ValueError(f'invalid compiler cache metadata: {path}')
-    # Legacy archives store ccache directly at the root.
-    if (root / 'ccache').is_dir():
-        root = root / 'ccache'
+def prepare_compiler_cache(root):
+    def check(path, expected):
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            return
+        if not expected(mode):
+            raise ValueError(f'invalid compiler cache path: {path.relative_to(root)}')
+
+    layout = {'ccache', 'go-build', 'go-host'}
+    names = {p.name for p in root.iterdir()}
+    ccache = root / 'ccache'
+    if not names & layout:
+        # Promote the previous flat ccache archive once, before Docker mounts it.
+        ccache.mkdir()
+        for name in names:
+            (root / name).rename(ccache / name)
+    elif 'ccache' not in names or names - layout:
+        raise ValueError('invalid compiler cache layout: mixed or incomplete generations')
+    for name in layout:
+        check(root / name, stat.S_ISDIR)
     for name in (*'0123456789abcdef', 'tmp'):
-        path = root / name
-        if path.is_symlink() or (path.exists() and not path.is_dir()):
-            raise ValueError(f'invalid compiler cache directory: {path}')
+        check(ccache / name, stat.S_ISDIR)
+    # Both readers would block on a FIFO before deciding hit or miss.
+    for name in ('go-build/toolchain', 'go-host/key'):
+        check(root / name, stat.S_ISREG)
 
 
 def extract_rolling(candidate, root):
@@ -107,7 +117,7 @@ def restore(kind, root, archive, expected, restored, outcome):
             else:
                 extract_rolling(candidate, root)
                 if kind == 'ccache':
-                    validate_compiler_cache(root)
+                    prepare_compiler_cache(root)
             state = 'hit'
     except (ValueError, EOFError, tarfile.TarError, gzip.BadGzipFile, zlib.error) as exc:
         state = 'rejected'

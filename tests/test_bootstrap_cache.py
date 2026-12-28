@@ -19,18 +19,20 @@ def assert_prepared_contract(test, module, root):
     # Explicit expectation, never infer acceptance from the implementation.
     expected = os.environ.get('BOOTSTRAP_EXPECT_CONTRACT', 'reviewed-independent')
     test.assertIn(expected, ('reviewed-independent', 'full-toolchain-bound'))
-    digest = module.inventory(root)
+    profile = hashlib.sha256((root / '.config').read_bytes()).hexdigest() == module.PREBUILT_CONFIG
+    digest = module.inventory(root, module.PREBUILT_INPUTS if profile else ())
+    reviewed = {module.PREBUILT_SOURCE} if profile else module.REVIEWED
     a = module.key(root, 'builder', 'tc-one')
     b = module.key(root, 'builder', 'tc-two')
     test.assertRegex(a, r'^[0-9a-f]{64}$')
     test.assertRegex(b, r'^[0-9a-f]{64}$')
     if expected == 'reviewed-independent':
-        test.assertIn(digest, module.REVIEWED)
+        test.assertIn(digest, reviewed)
         test.assertEqual(a, b)
     else:
-        test.assertNotIn(digest, module.REVIEWED)
+        test.assertNotIn(digest, reviewed)
         test.assertNotEqual(a, b)
-    return expected
+    return expected, module.PREBUILT_INPUTS if profile else ()
 
 
 class BootstrapTests(unittest.TestCase):
@@ -660,12 +662,12 @@ class PreparedBootstrapTests(unittest.TestCase):
             root.mkdir()
             for name in ('tools', 'scripts'):
                 shutil.copytree(source / name, root / name, symlinks=True)
-            for name in (*module.FIXED_INPUTS, '.config', '.external-packages.mk'):
+            for name in (*module.FIXED_INPUTS, *module.PREBUILT_INPUTS, '.config', '.external-packages.mk'):
                 src, dst = source / name, root / name
                 if src.is_file():
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(src, dst)
-            expected = assert_prepared_contract(self, module, root)
+            expected, extra = assert_prepared_contract(self, module, root)
 
             def cli(tc='tc-one', builder='builder', updates=None, fails=None):
                 env = dict(os.environ)
@@ -718,10 +720,10 @@ class PreparedBootstrapTests(unittest.TestCase):
 
             for name in ('tools/ccache/Makefile', 'scripts/download.pl',
                          'scripts/projectsmirrors.json', 'include/host-build.mk',
-                         'include/site/cache', 'include/rootfs.mk', 'package/Makefile',
+                         'include/site/cache', 'include/rootfs.mk', 'package/Makefile', *extra,
                          '.external-packages.mk'):
                 p = root / name
-                if name not in (*module.FIXED_INPUTS, '.external-packages.mk'):
+                if name not in (*module.FIXED_INPUTS, *module.PREBUILT_INPUTS, '.external-packages.mk'):
                     self.assertTrue(p.is_file(), f'missing required producer input: {name}')
                 original = p.read_bytes() if p.exists() else None
                 mode = p.stat().st_mode & 0o777 if original is not None else 0o644
@@ -792,13 +794,6 @@ class PreparedBootstrapTests(unittest.TestCase):
                             bound()
                 set_config('RUST_TOOLCHAIN_HOST_PATH', '"/unlocked/rust"')
                 bound()
-                # Rust make includes are deliberately outside the reviewed lock;
-                # changing one must not bypass the selector's full-key binding.
-                p = root / 'include/rust-values.mk'
-                p.write_text('include /unreviewed/rust.mk\n')
-                set_config('USE_RUST_TOOLCHAIN', 'y')
-                bound()
-                p.unlink()
             finally:
                 cfg.write_bytes(original)
                 cfg.chmod(mode)
@@ -825,7 +820,7 @@ class PreparedBootstrapTests(unittest.TestCase):
             for name in ('tools', 'scripts'):
                 shutil.copytree(source / name, root / name, symlinks=True,
                                 ignore=ignored_generated)
-            for name in (*module.FIXED_INPUTS, '.config', '.external-packages.mk'):
+            for name in (*module.FIXED_INPUTS, *module.PREBUILT_INPUTS, '.config', '.external-packages.mk'):
                 src, dst = source / name, root / name
                 if src.is_file():
                     dst.parent.mkdir(parents=True, exist_ok=True)
