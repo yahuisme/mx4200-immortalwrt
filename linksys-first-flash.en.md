@@ -5,6 +5,7 @@
 | Current setup | Procedure |
 | --- | --- |
 | MX4200 v1/v2 or MX4300 running stock firmware | [Install from the stock interface, then upgrade in LuCI](#2-install-on-mx4200-or-mx4300) |
+| MX4200 v1/v2 or MX4300 won't boot | [Dual-partition recovery](#dual-partition-recovery) |
 | HomeWRK, first installation | [Connect TTL and choose USB or TFTP](#3-install-on-homewrk) |
 | HomeWRK with USB-first boot already enabled and a working U-Boot | [USB recovery](#usb-recovery) |
 | Already running this project's firmware with access to LuCI | [Routine upgrades](#routine-upgrades) using only `sysupgrade.bin` |
@@ -59,6 +60,14 @@ Get the tools for your route and save this guide offline. Before installation, u
 2. Go to **System → Backup / Flash Firmware** and upload the matching `squashfs-sysupgrade.bin`.
 3. **Clear “Keep settings and retain the current configuration”.** If there is an option to write to the current slot, leave it unchecked.
 4. Confirm only after validation succeeds. After the restart, [sign in to the installed system](#4-sign-in-and-upgrade).
+
+### Dual-partition recovery
+
+**Never cut power while flashing.** If the other partition has working firmware, use the power switch on the bottom of the router. Leave the power cord plugged in.
+
+1. Switch the router off.
+2. Switch it on for about 3 seconds, then off. Do this **3 times in total**.
+3. Wait 5 seconds, then switch it on a fourth time. Leave it on and wait for it to boot from the other partition.
 
 ## 3. Install on HomeWRK
 
