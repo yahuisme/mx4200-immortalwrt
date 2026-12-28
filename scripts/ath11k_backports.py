@@ -8,12 +8,13 @@ import sys
 PATCH_DIR = Path(__file__).with_name('ath11k-patches')
 PAYLOAD = ('990-rxdma-page-frag-24254.patch', '991-mesh-amsdu-26866.patch',
            '992-unique-sta-addr-25520.patch', '993-ce-rx-kmalloc-24713.patch',
-           '994-lazy-monitor-27480.patch', '995-low-memory-rings-27483.patch')
+           '994-lazy-monitor-27480.patch', '995-low-memory-rings-27483.patch',
+           '996-ap-reconnect-28002.patch')
 SOURCE_HASH = '6ec76a4cb0988b5382b2fc5053610a56ada90b8ef6a5a4f2807cd433badb9454'
 ATH11K_CHAIN_HASH = 'f0210d86b22bce778f2d3141c64be238b51154932c9fe83fc080cf870c38873f'
 PREDECESSORS = ('build', 'subsys', 'ath', 'ath5k', 'ath9k', 'ath10k')
 PREDECESSOR_HASH = 'f3c04fb94353daad8d0b0d8fd0054a38ec1b29c2a21722cfc47a742e309a4aec'
-NATIVE_RELEASE, LOCAL_RELEASE = '24', '26'
+NATIVE_RELEASE, LOCAL_RELEASE = '24', '27'
 
 
 def assignments(text, key):

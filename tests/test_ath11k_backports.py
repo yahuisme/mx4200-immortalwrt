@@ -35,10 +35,11 @@ class Ath11kBackports(unittest.TestCase):
                                       '992-unique-sta-addr-25520.patch',
                                       '993-ce-rx-kmalloc-24713.patch',
                                       '994-lazy-monitor-27480.patch',
-                                      '995-low-memory-rings-27483.patch'))
+                                      '995-low-memory-rings-27483.patch',
+                                      '996-ap-reconnect-28002.patch'))
         for _ in range(2):
             hook.prepare(self.root)
-            self.assertEqual(self.makefile.read_text(), self.original.replace(':=24', ':=26'))
+            self.assertEqual(self.makefile.read_text(), self.original.replace(':=24', ':=27'))
             self.assertEqual(self.native.read_text(), 'native input\n')
             self.assertEqual({p.name for p in self.patches.iterdir()}, {self.native.name, *hook.PAYLOAD})
             for name in hook.PAYLOAD:
@@ -56,7 +57,8 @@ class Ath11kBackports(unittest.TestCase):
     def test_retired_or_mismatched_releases_reject_without_writes(self):
         for release, selected in ((15, ()), (20, ()), (22, ()), (18, hook.PAYLOAD),
                                   (21, hook.PAYLOAD), (23, hook.PAYLOAD), (24, hook.PAYLOAD),
-                                  (25, ()), (25, hook.PAYLOAD), (26, ())):
+                                  (25, ()), (25, hook.PAYLOAD), (26, ()), (26, hook.PAYLOAD),
+                                  (27, ())):
             with self.subTest(release=release, installed=bool(selected)):
                 self.makefile.write_text(self.original.replace(':=24', f':={release}'))
                 for name in hook.PAYLOAD:
@@ -80,7 +82,7 @@ class Ath11kBackports(unittest.TestCase):
                 self.assertEqual(before, {p: p.read_bytes() for p in self.recipe.rglob('*') if p.is_file()})
                 self.native.write_text('native input\n')
                 hook.prepare(self.root)
-                self.assertEqual(self.makefile.read_text(), self.original.replace(':=24', ':=26'))
+                self.assertEqual(self.makefile.read_text(), self.original.replace(':=24', ':=27'))
 
     def test_qualified_recipe_assignments_rejected_before_writes_or_repeat_acceptance(self):
         for field, statement in (
@@ -107,7 +109,7 @@ class Ath11kBackports(unittest.TestCase):
         from itertools import combinations
         for length in range(1, len(hook.PAYLOAD)):
             for selected in combinations(hook.PAYLOAD, length):
-                for release in ('15', '16', '17', '18', '22', '23', '24', '25', '26'):
+                for release in ('15', '16', '17', '18', '22', '23', '24', '25', '26', '27'):
                     with self.subTest(selected=selected, release=release):
                         self.makefile.write_text(self.original.replace(':=24', ':=' + release))
                         for name in selected:
@@ -132,7 +134,7 @@ class Ath11kBackports(unittest.TestCase):
                         path.symlink_to(hook.PATCH_DIR / name)
                     with self.assertRaisesRegex(ValueError, 'ath11k'):
                         hook.prepare(self.root)
-                    self.assertIn('PKG_RELEASE:=26\n', self.makefile.read_text())
+                    self.assertIn('PKG_RELEASE:=27\n', self.makefile.read_text())
                     self.assertEqual(path.is_symlink(), kind == 'symlink')
                     path.unlink()
                     path.write_bytes(original)
@@ -148,8 +150,8 @@ class Ath11kBackports(unittest.TestCase):
         self.assertEqual(hook.assignments(native, 'PKG_RELEASE'), ['PKG_RELEASE:=24'])
         for _ in range(2):
             hook.prepare(self.root)
-            self.assertEqual(self.makefile.read_text(), native.replace('PKG_RELEASE:=24\n', 'PKG_RELEASE:=26\n'))
-            self.assertEqual(len(list(self.patches.glob('*.patch'))), 54)
+            self.assertEqual(self.makefile.read_text(), native.replace('PKG_RELEASE:=24\n', 'PKG_RELEASE:=27\n'))
+            self.assertEqual(len(list(self.patches.glob('*.patch'))), 55)
             for name in hook.PAYLOAD:
                 self.assertEqual((self.patches / name).read_bytes(), (hook.PATCH_DIR / name).read_bytes())
 
@@ -251,6 +253,24 @@ class Ath11kBackports(unittest.TestCase):
         for field in ('reo_dst', 'rxdma_buf', 'rxdma_mon_status'):
             self.assertIn('profile->' + field + '_ring_size', rx)
 
+    @unittest.skipUnless(os.environ.get('MX_BACKPORTS_SOURCE'), 'requires patched backports')
+    def test_reconnect_only_after_hw_restart(self):
+        root = Path(os.environ['MX_BACKPORTS_SOURCE'])
+        mac = (root / 'drivers/net/wireless/ath/ath11k/mac.c').read_text()
+        start = mac.index('static void ath11k_mac_restart_disconnect_sta(')
+        callback = mac[start:mac.index('\n}', start)]
+        self.assertIn('arvif->vdev_type == WMI_VDEV_TYPE_AP &&', callback)
+        self.assertIn('arvif->vdev_subtype == WMI_VDEV_SUBTYPE_NONE)', callback)
+        self.assertIn('ieee80211_report_low_ack(sta, 1);', callback)
+        start = mac.index('ath11k_mac_op_reconfig_complete(')
+        complete = mac[start:mac.index('\n}', start)]
+        self.assertIn('if (reconfig_type != IEEE80211_RECONFIG_TYPE_RESTART)\n\t\treturn;', complete)
+        self.assertIn('if (ar->state == ATH11K_STATE_RESTARTED) {', complete)
+        self.assertLess(complete.index('ieee80211_hw_restart_disconnect('),
+                        complete.index('ieee80211_iterate_stations_atomic('))
+        self.assertRegex(complete, r'\n\t\tieee80211_iterate_stations_atomic\(hw,\s+'
+                         r'ath11k_mac_restart_disconnect_sta,\s+NULL\);\s+}\s+mutex_unlock')
+
     def test_rejects_drift_conflicts_and_partial_install_without_writes(self):
         for case in ('native', 'recipe', 'source', 'hash', 'series', 'payload', 'partial'):
             with self.subTest(case=case):
@@ -258,7 +278,7 @@ class Ath11kBackports(unittest.TestCase):
                 if case == 'native':
                     self.native.write_text('drift\n')
                 elif case == 'recipe':
-                    self.makefile.write_text(self.original.replace(':=24', ':=26'))
+                    self.makefile.write_text(self.original.replace(':=24', ':=27'))
                 elif case == 'source':
                     self.makefile.write_text(self.original.replace(':=7.2', ':=unknown'))
                 elif case == 'hash':
