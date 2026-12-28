@@ -39,6 +39,21 @@ if [[ ! -f $FW4_TARGET || -L $FW4_TARGET ]] ||
 fi
 cp -f "$FW4_PATCH" "$FW4_TARGET"
 # End firewall4 patch refresh.
+
+# Apply at package preparation, after the native iwinfo and LuCI patches.
+for component in iwinfo luci; do
+    case $component in
+        iwinfo) package=$DK_OPENWRT/package/network/utils/iwinfo ;;
+        luci) package=$DK_OPENWRT/feeds/luci/modules/luci-mod-network ;;
+    esac
+    patch_file="$DK_PROFILE/$component-txpower.patch"
+    target="$package/patches/999-txpower.patch"
+    [[ -d $package && -s $patch_file && ! -e $target && ! -L $target ]] || {
+        echo "Unexpected $component txpower patch inputs" >&2
+        exit 1
+    }
+    install -Dm644 "$patch_file" "$target"
+done
 bash /cache-scripts/packages.sh "$DK_OPENWRT"
 python3 /cache-scripts/external_packages.py prepare "$DK_OPENWRT"
 bash /cache-scripts/settings.sh

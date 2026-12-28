@@ -1,0 +1,171 @@
+Subject: [PATCH] iwinfo: match the radio frequency before reporting power limits
+
+--- a/iwinfo_nl80211.c
++++ b/iwinfo_nl80211.c
+@@ -2555,10 +2555,52 @@
+ 	return -1;
+ }
+ 
++/* A disabled radio has no operating frequency. Use its fixed primary
++ * only to select the matching kernel limit, never as runtime status. */
++static int nl80211_disabled_freq(const char *ifname)
++{
++	struct uci_section *s;
++	const char *band, *disabled, *channel;
++	unsigned long ch;
++	char *end;
++	int mhz = 0;
++
++	if (nl80211_is_ifname(ifname) || nl80211_phy_idx_from_phy(ifname) >= 0)
++		return 0;
++
++	s = iwinfo_uci_get_radio(ifname, "mac80211");
++	if (!s)
++		goto out;
++
++	disabled = uci_lookup_option_string(uci_ctx, s, "disabled");
++	band = uci_lookup_option_string(uci_ctx, s, "band");
++	channel = uci_lookup_option_string(uci_ctx, s, "channel");
++	if (!disabled || strcmp(disabled, "1") || !band ||
++	    !channel || *channel < '0' || *channel > '9')
++		goto out;
++
++	ch = strtoul(channel, &end, 10);
++	if (*end || !ch || ch > 177)
++		goto out;
++
++	if (!strcmp(band, "2g") && ch <= 14)
++		mhz = nl80211_channel2freq(ch, "g", 0);
++	else if (!strcmp(band, "5g") && ch >= 32)
++		mhz = nl80211_channel2freq(ch, "a", 0);
++out:
++	iwinfo_uci_free();
++	return mhz;
++}
++
++struct nl80211_power_limit {
++	int mhz;
++	int dbm;
++};
++
+ static int nl80211_get_txpwrlist_cb(struct nl_msg *msg, void *arg)
+ {
+-	int *dbm_max = arg;
+-	int ch_cur, ch_cmp, bands_remain, freqs_remain;
++	struct nl80211_power_limit *limit = arg;
++	int bands_remain, freqs_remain;
+ 
+ 	struct nlattr **attr = nl80211_parse(msg);
+ 	struct nlattr *bands[NL80211_BAND_ATTR_MAX + 1];
+@@ -2574,30 +2616,27 @@
+ 		[NL80211_FREQUENCY_ATTR_MAX_TX_POWER] = { .type = NLA_U32  },
+ 	};
+ 
+-	ch_cur = *dbm_max; /* value int* is initialized with channel by caller */
+-	*dbm_max = -1;
++	if (!attr[NL80211_ATTR_WIPHY_BANDS] || limit->dbm >= 0)
++		return NL_SKIP;
+ 
+ 	nla_for_each_nested(band, attr[NL80211_ATTR_WIPHY_BANDS], bands_remain)
+ 	{
+-		nla_parse(bands, NL80211_BAND_ATTR_MAX, nla_data(band),
+-		          nla_len(band), NULL);
++		if (nla_parse(bands, NL80211_BAND_ATTR_MAX, nla_data(band),
++		              nla_len(band), NULL) || !bands[NL80211_BAND_ATTR_FREQS])
++			continue;
+ 
+ 		nla_for_each_nested(freq, bands[NL80211_BAND_ATTR_FREQS], freqs_remain)
+ 		{
+-			nla_parse(freqs, NL80211_FREQUENCY_ATTR_MAX,
+-			          nla_data(freq), nla_len(freq), freq_policy);
+-
+-			ch_cmp = nl80211_freq2channel(nla_get_u32(
+-				freqs[NL80211_FREQUENCY_ATTR_FREQ]));
+-
+-			if ((!ch_cur || (ch_cmp == ch_cur)) &&
+-			    freqs[NL80211_FREQUENCY_ATTR_MAX_TX_POWER])
+-			{
+-				*dbm_max = (int)(0.01 * nla_get_u32(
+-					freqs[NL80211_FREQUENCY_ATTR_MAX_TX_POWER]));
+-
+-				break;
+-			}
++			if (nla_parse(freqs, NL80211_FREQUENCY_ATTR_MAX,
++			              nla_data(freq), nla_len(freq), freq_policy) ||
++			    !freqs[NL80211_FREQUENCY_ATTR_FREQ] ||
++			    freqs[NL80211_FREQUENCY_ATTR_DISABLED] ||
++			    !freqs[NL80211_FREQUENCY_ATTR_MAX_TX_POWER] ||
++			    nla_get_u32(freqs[NL80211_FREQUENCY_ATTR_FREQ]) != (uint32_t)limit->mhz)
++				continue;
++
++			limit->dbm = nla_get_u32(freqs[NL80211_FREQUENCY_ATTR_MAX_TX_POWER]) / 100;
++			return NL_SKIP;
+ 		}
+ 	}
+ 
+@@ -2606,42 +2645,29 @@
+ 
+ static int nl80211_get_txpwrlist(const char *ifname, char *buf, int *len)
+ {
+-	int err, ch_cur;
+-	int dbm_max = -1, dbm_cur, dbm_cnt;
+-	struct iwinfo_txpwrlist_entry entry;
+-
+-	if (nl80211_get_channel(ifname, &ch_cur))
+-		ch_cur = 0;
+-
+-	/* initialize the value pointer with channel for callback */
+-	dbm_max = ch_cur;
+-
+-	err = nl80211_request(ifname, NL80211_CMD_GET_WIPHY, 0,
+-	                      nl80211_get_txpwrlist_cb, &dbm_max);
+-
+-	if (!err)
+-	{
+-		for (dbm_cur = 0, dbm_cnt = 0;
+-		     dbm_cur < dbm_max;
+-		     dbm_cur++, dbm_cnt++)
+-		{
+-			entry.dbm = dbm_cur;
+-			entry.mw  = iwinfo_dbm2mw(dbm_cur);
+-
+-			memcpy(&buf[dbm_cnt * sizeof(entry)], &entry, sizeof(entry));
+-		}
+-
+-		entry.dbm = dbm_max;
+-		entry.mw  = iwinfo_dbm2mw(dbm_max);
+-
+-		memcpy(&buf[dbm_cnt * sizeof(entry)], &entry, sizeof(entry));
+-		dbm_cnt++;
+-
+-		*len = dbm_cnt * sizeof(entry);
+-		return 0;
+-	}
+-
+-	return -1;
++	struct nl80211_power_limit limit = { .dbm = -1 };
++	struct iwinfo_txpwrlist_entry entry = {};
++	int i;
++
++	*len = 0;
++	if (nl80211_get_frequency(ifname, &limit.mhz) || limit.mhz <= 0)
++		limit.mhz = nl80211_disabled_freq(ifname);
++	if (limit.mhz <= 0)
++		return -1;
++
++	/* Higher values cannot be represented by the uint16_t mW field. */
++	if (nl80211_request(ifname, NL80211_CMD_GET_WIPHY, 0,
++	                    nl80211_get_txpwrlist_cb, &limit) ||
++	    limit.dbm < 0 || limit.dbm > 48)
++		return -1;
++
++	for (i = 0; i <= limit.dbm; i++) {
++		entry.dbm = i;
++		entry.mw = iwinfo_dbm2mw(i);
++		memcpy(buf + *len, &entry, sizeof(entry));
++		*len += sizeof(entry);
++	}
++	return 0;
+ }
+ 
+ static void nl80211_get_scancrypto(char *spec, struct iwinfo_crypto_entry *c)

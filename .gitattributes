@@ -1,5 +1,7 @@
 *.txt text eol=lf
 user/default/firewall4-fullcone.patch whitespace=-blank-at-eol,-space-before-tab
+user/default/iwinfo-txpower.patch whitespace=-blank-at-eol,-space-before-tab
+user/default/luci-txpower.patch whitespace=-blank-at-eol,-space-before-tab
 *.sh text eol=lf
 *.defaults text eol=lf
 # Preserve exact upstream patch bytes, including whitespace in diff context.

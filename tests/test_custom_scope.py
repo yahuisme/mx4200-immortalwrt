@@ -158,6 +158,10 @@ python3() {
                                          'PKG_MIRROR_HASH:=a95c6cfe419c7d4e22bda5608aa6e46c67dadc9c7096879702d614cc498759d0\n')
             native = fw4 / 'patches/001-firewall4-add-support-for-fullcone-nat.patch'
             native.write_text('native fixture')
+            radios = {'package/network/utils/iwinfo': 'iwinfo',
+                      'feeds/luci/modules/luci-mod-network': 'luci'}
+            for package in radios:
+                (root / package).mkdir(parents=True)
             env = dict(os.environ, DK_OPENWRT=tmp, DK_PROFILE=str(ROOT / 'user/default'), LOG=str(root / 'calls'),
                        HOMEWRK_HELPER=str(ROOT / 'scripts/homewrk_dts.py'),
                        REAL_EXTERNAL=str(ROOT / 'scripts/external_packages.py'))
@@ -203,6 +207,9 @@ python3() {
             self.assertEqual((root / 'calls').read_text().splitlines(),
                              ['preflight', 'homewrk', 'ath11k', 'packages', 'prepare', 'settings'])
             self.assertEqual(native.read_bytes(), (ROOT / 'user/default/firewall4-fullcone.patch').read_bytes())
+            for package, name in radios.items():
+                installed = root / package / 'patches/999-txpower.patch'
+                self.assertEqual(installed.read_bytes(), (ROOT / f'user/default/{name}-txpower.patch').read_bytes())
             setup = ppe.read_text()
             self.assertIn('mode != PHY_INTERFACE_MODE_PSGMII', setup)
             self.assertIn('pcs->ops->pcs_config(', setup)
