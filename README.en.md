@@ -54,7 +54,7 @@ Wi-Fi presets apply only if the router detects all three radio bands in the expe
 | Radio | Enabled | Disabled | Enabled |
 | Encryption | WPA2-PSK (CCMP) | WPA2-PSK (CCMP) | WPA2-PSK (CCMP) |
 | Channel | 11 | 48 | 149 |
-| Configured power | 23 dBm | 25 dBm | 25 dBm |
+| Configured power | 25 dBm | 25 dBm | 25 dBm |
 
 ## Builds and releases
 

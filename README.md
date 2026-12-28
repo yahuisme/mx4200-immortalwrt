@@ -54,7 +54,7 @@ Aurora 主题、配置应用和中文包可通过 [Aurora 项目的签名 APK �
 | 状态 | 开启 | 关闭 | 开启 |
 | 加密 | WPA2-PSK（CCMP） | WPA2-PSK（CCMP） | WPA2-PSK（CCMP） |
 | 信道 | 11 | 48 | 149 |
-| 配置功率 | 23 dBm | 25 dBm | 25 dBm |
+| 配置功率 | 25 dBm | 25 dBm | 25 dBm |
 
 ## 构建与发布
 

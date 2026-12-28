@@ -251,7 +251,7 @@ class RuntimeDefaultsTests(unittest.TestCase):
                 self.assertEqual(fixture.uci('get', 'system.@system[0].extra'), 'earlier-boot-default')
                 self.assertEqual(fixture.uci('get', 'system.@system[0].zonename'), 'Asia/Hong_Kong')
                 self.assertEqual(fixture.uci('get', 'wireless.radio2.htmode'), 'HE80')
-                for i, (chan, power, disabled) in enumerate(((48, 25, 1), (11, 23, 0), (149, 25, 0))):
+                for i, (chan, power, disabled) in enumerate(((48, 25, 1), (11, 25, 0), (149, 25, 0))):
                     for opt, val in dict(channel=chan, txpower=power, disabled=disabled, country='US').items():
                         self.assertEqual(fixture.uci('get', f'wireless.radio{i}.{opt}'), str(val))
                     self.assertEqual(fixture.uci('get', f'wireless.default_radio{i}.ssid'), ssid)

@@ -97,7 +97,7 @@ mx_uci set wireless.radio0.txpower='25' || exit 1
 mx_uci set wireless.radio1.disabled='0' || exit 1
 mx_uci set wireless.radio1.country='US' || exit 1
 mx_uci set wireless.radio1.channel='11' || exit 1
-mx_uci set wireless.radio1.txpower='23' || exit 1
+mx_uci set wireless.radio1.txpower='25' || exit 1
 
 # radio2 = 5G 高段：信道 149，开启
 mx_uci set wireless.radio2.disabled='0' || exit 1
