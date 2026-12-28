@@ -1,0 +1,32 @@
+Subject: [PATCH] luci-mod-status: ignore stale channel analysis tab events
+
+--- a/htdocs/luci-static/resources/view/status/channel_analysis.js
++++ b/htdocs/luci-static/resources/view/status/channel_analysis.js
+@@ -185,12 +185,6 @@
+ 			}
+ 		}
+ 		createGraphHLine(G,curr_offset+step, 0.1, 1);
+-
+-		chan_analysis.tab.addEventListener('cbi-tab-active', L.bind(function(ev) {
+-			this.active_tab = ev.detail.tab;
+-			if (!this.radios[this.active_tab].loadedOnce)
+-				poll.start();
+-		}, this));
+ 	},
+ 
+ 	handleScanRefresh() {
+@@ -486,6 +480,14 @@
+ 
+ 				cbi_update_table(table, [], E('em', { class: 'spinning' }, _('Starting wireless scan...')));
+ 
++				// Register before the first frame; ignore a delayed event from a hidden tab.
++				tab.addEventListener('cbi-tab-active', ev => {
++					if (tab.dataset.tabActive !== 'true')
++						return;
++					this.active_tab = ev.detail.tab;
++					if (!this.radios[this.active_tab].loadedOnce)
++						poll.start();
++				});
+ 				tabs.firstElementChild.appendChild(tab)
+ 
+ 				requestAnimationFrame(L.bind(this.create_channel_graph, this, graph_data, bands[band].channels, band));

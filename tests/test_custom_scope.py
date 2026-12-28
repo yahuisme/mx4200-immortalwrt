@@ -160,7 +160,8 @@ python3() {
             native.write_text('native fixture')
             radios = {'package/network/utils/iwinfo': 'iwinfo',
                       'feeds/luci/modules/luci-mod-network': 'luci'}
-            for package in radios:
+            status = 'feeds/luci/modules/luci-mod-status'
+            for package in [*radios, status]:
                 (root / package).mkdir(parents=True)
             env = dict(os.environ, DK_OPENWRT=tmp, DK_PROFILE=str(ROOT / 'user/default'), LOG=str(root / 'calls'),
                        HOMEWRK_HELPER=str(ROOT / 'scripts/homewrk_dts.py'),
@@ -210,6 +211,9 @@ python3() {
             for package, name in radios.items():
                 installed = root / package / 'patches/999-txpower.patch'
                 self.assertEqual(installed.read_bytes(), (ROOT / f'user/default/{name}-txpower.patch').read_bytes())
+            for package, name in [('package/network/utils/iwinfo', 'iwinfo'), (status, 'luci')]:
+                installed = root / package / 'patches/998-scan.patch'
+                self.assertEqual(installed.read_bytes(), (ROOT / f'user/default/{name}-scan.patch').read_bytes())
             setup = ppe.read_text()
             self.assertIn('mode != PHY_INTERFACE_MODE_PSGMII', setup)
             self.assertIn('pcs->ops->pcs_config(', setup)

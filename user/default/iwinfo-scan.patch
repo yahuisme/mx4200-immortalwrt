@@ -1,0 +1,161 @@
+Subject: [PATCH] iwinfo: never stop a running AP to scan
+
+Scan active APs in place. Only tear down temporary scan interfaces.
+
+--- a/iwinfo_nl80211.c
++++ b/iwinfo_nl80211.c
+@@ -1187,7 +1187,8 @@
+ 		NLA_PUT_STRING(req->msg, NL80211_ATTR_IFNAME, nif);
+ 		NLA_PUT_U32(req->msg, NL80211_ATTR_IFTYPE, NL80211_IFTYPE_STATION);
+ 
+-		nl80211_send(req, NULL, NULL);
++		if (nl80211_send(req, NULL, NULL))
++			return NULL;
+ 
+ 		snprintf(path, sizeof(path) - 1,
+ 		         "/proc/sys/net/ipv6/conf/%s/disable_ipv6", nif);
+@@ -1223,29 +1224,6 @@
+ 		nl80211_free(req);
+ 	}
+ }
+-
+-static void nl80211_hostapd_hup(const char *ifname)
+-{
+-	int fd, pid = 0;
+-	char buf[32];
+-	char *phy = nl80211_ifname2phy(ifname);
+-
+-	if (phy)
+-	{
+-		snprintf(buf, sizeof(buf), "/var/run/wifi-%s.pid", phy);
+-		if ((fd = open(buf, O_RDONLY)) >= 0)
+-		{
+-			if (read(fd, buf, sizeof(buf)) > 0)
+-				pid = atoi(buf);
+-
+-			close(fd);
+-		}
+-
+-		if (pid > 0)
+-			kill(pid, 1);
+-	}
+-}
+-
+ 
+ static int nl80211_probe(const char *ifname)
+ {
+@@ -3142,8 +3120,8 @@
+ 
+ static int nl80211_get_scanlist(const char *ifname, char *buf, int *len)
+ {
+-	char *res;
+-	int rv, mode;
++	char *res, path[128], flags[16];
++	int rv = -1, mode;
+ 
+ 	*len = 0;
+ 
+@@ -3163,6 +3141,8 @@
+ 			nl80211_ifdel(res);
+ 			return rv;
+ 		}
++
++		return -1;
+ 	}
+ 
+ 	/* WPA supplicant */
+@@ -3171,65 +3151,38 @@
+ 		return 0;
+ 	}
+ 
+-	/* station / ad-hoc / monitor scan */
+-	else if (!nl80211_get_mode(ifname, &mode) &&
+-	         (mode == IWINFO_OPMODE_ADHOC ||
+-	          mode == IWINFO_OPMODE_MASTER ||
+-	          mode == IWINFO_OPMODE_CLIENT ||
+-	          mode == IWINFO_OPMODE_MONITOR) &&
+-	         iwinfo_ifup(ifname))
+-	{
++	if (nl80211_get_mode(ifname, &mode))
++		return -1;
++
++	/* Scan a running AP in place, without changing its interface flags. */
++	if (mode == IWINFO_OPMODE_MASTER)
++	{
++		snprintf(path, sizeof(path), "/sys/class/net/%s/flags", ifname);
++		if (nl80211_readstr(path, flags, sizeof(flags)) <= 0)
++			return -1;
++		if (strtoul(flags, NULL, 0) & IFF_UP)
++			return nl80211_get_scanlist_nl(ifname, buf, len);
++	}
++	else if (mode == IWINFO_OPMODE_ADHOC ||
++	         mode == IWINFO_OPMODE_CLIENT ||
++	         mode == IWINFO_OPMODE_MONITOR)
++	{
++		if (!iwinfo_ifup(ifname))
++			return -1;
+ 		return nl80211_get_scanlist_nl(ifname, buf, len);
+ 	}
+ 
+-	/* AP scan */
+-	else
+-	{
+-		/* Got a temp interface, don't create yet another one */
+-		if (!strncmp(ifname, "tmp.", 4))
+-		{
+-			if (!iwinfo_ifup(ifname))
+-				return -1;
+-
+-			rv = nl80211_get_scanlist_nl(ifname, buf, len);
+-			iwinfo_ifdown(ifname);
+-			return rv;
+-		}
+-
+-		/* Spawn a new scan interface */
+-		else
+-		{
+-			if (!(res = nl80211_ifadd(ifname)))
+-				return -1;
+-
+-			iwinfo_ifmac(res);
+-
+-			/* if we can take the new interface up, the driver supports an
+-			 * additional interface and there's no need to tear down the ap */
+-			if (iwinfo_ifup(res))
+-			{
+-				rv = nl80211_get_scanlist_nl(res, buf, len);
+-				iwinfo_ifdown(res);
+-			}
+-
+-			/* driver cannot create secondary interface, take down ap
+-			 * during scan */
+-			else if (iwinfo_ifdown(ifname) && iwinfo_ifup(res))
+-			{
+-				rv = nl80211_get_scanlist_nl(res, buf, len);
+-				iwinfo_ifdown(res);
+-				iwinfo_ifup(ifname);
+-				nl80211_hostapd_hup(ifname);
+-			}
+-			else
+-				rv = -1;
+-
+-			nl80211_ifdel(res);
+-			return rv;
+-		}
+-	}
+-
+-	return -1;
++	if (!strncmp(ifname, "tmp.", 4) || !(res = nl80211_ifadd(ifname)))
++		return -1;
++
++	iwinfo_ifmac(res);
++	if (iwinfo_ifup(res))
++	{
++		rv = nl80211_get_scanlist_nl(res, buf, len);
++		iwinfo_ifdown(res);
++	}
++	nl80211_ifdel(res);
++	return rv;
+ }
+ 
+ static int nl80211_get_freqlist_cb(struct nl_msg *msg, void *arg)

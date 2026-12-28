@@ -2,7 +2,7 @@ Subject: [PATCH] iwinfo: match the radio frequency before reporting power limits
 
 --- a/iwinfo_nl80211.c
 +++ b/iwinfo_nl80211.c
-@@ -2555,10 +2555,52 @@
+@@ -2533,10 +2533,52 @@
  	return -1;
  }
  
@@ -57,7 +57,7 @@ Subject: [PATCH] iwinfo: match the radio frequency before reporting power limits
  
  	struct nlattr **attr = nl80211_parse(msg);
  	struct nlattr *bands[NL80211_BAND_ATTR_MAX + 1];
-@@ -2574,30 +2616,27 @@
+@@ -2552,30 +2594,27 @@
  		[NL80211_FREQUENCY_ATTR_MAX_TX_POWER] = { .type = NLA_U32  },
  	};
  
@@ -103,7 +103,7 @@ Subject: [PATCH] iwinfo: match the radio frequency before reporting power limits
  		}
  	}
  
-@@ -2606,42 +2645,29 @@
+@@ -2584,42 +2623,29 @@
  
  static int nl80211_get_txpwrlist(const char *ifname, char *buf, int *len)
  {
