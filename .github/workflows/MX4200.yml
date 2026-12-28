@@ -120,6 +120,9 @@ jobs:
           sed -E "/^[[:space:]]*src-[^[:space:]]+[[:space:]]+video([[:space:]]|$)/d" feeds.conf.default > feeds.conf
           started=$SECONDS
           ./scripts/feeds update -a >/dev/null || { echo "::error::feeds update failed"; exit 1; }
+          for feed in packages luci routing telephony; do
+            test -s "feeds/$feed.index" || { echo "::error::Missing or empty feeds/$feed.index" >&2; exit 1; }
+          done
           echo "Source timing: feeds-update=$((SECONDS - started))s"
           started=$SECONDS
           ./scripts/feeds install -a >/dev/null || { echo "::error::feeds install failed"; exit 1; }

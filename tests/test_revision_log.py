@@ -10,8 +10,9 @@ from revision_fixture import history, commit, git, revision
 
 class RevisionLogTests(unittest.TestCase):
     def test_nested_prepare_logs_and_failures(self):
-        block = render(step('inputs')['run'], {})
-        for phase in ('', 'fetch', 'git-access', 'feed-revision', 'feed-root', 'link-bin', 'link-dl', 'update', 'install', 'custom', 'go-floor', 'go-hook', 'defconfig', 'defaults'):
+        block = render(step('inputs')['run'], {}).replace(
+            '/cache-scripts/luci-overview.patch', str(Path('scripts/luci-overview.patch').resolve()))
+        for phase in ('', 'fetch', 'git-access', 'feed-revision', 'feed-root', 'link-bin', 'link-dl', 'update', 'index', 'install', 'custom', 'go-floor', 'go-hook', 'defconfig', 'defaults'):
             with self.subTest(phase=phase), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 source = base / 'source'
@@ -23,6 +24,10 @@ class RevisionLogTests(unittest.TestCase):
                 history(source)
                 feed = base / 'official-feed'
                 history(feed)
+                overview = feed / 'modules/luci-mod-status/ucode/template/admin_status/index.ut'
+                overview.parent.mkdir(parents=True)
+                overview.write_text('<script>\nlet statusUI = null;\n\nfunction progressbar(query, value, max, byte)\n')
+                commit(feed, 'overview fixture')
                 driver = Path('target/linux/qualcommax/files/drivers/net/ethernet/qualcomm')
                 (source / driver).mkdir(parents=True)
                 native_edma = {'qca_edma.c': b'/* native driver fixture */\n',
@@ -41,8 +46,10 @@ class RevisionLogTests(unittest.TestCase):
                                  '[ "$1" != "$FAIL" ] || exit 19\n'
                                  'if [ "$1" = update ]; then\n'
                                  '  mkdir -p feeds\n'
-                                 '  if [ "$FAIL" = feed-root ]; then mkdir -p feeds/luci/.git;\n'
-                                 '  else command git clone -q "$FEED_REMOTE" feeds/luci; fi\n'
+                                 '  for f in packages luci routing telephony; do echo ok > "feeds/$f.index"; done\n'
+                                 '  if [ "$FAIL" = index ]; then : > feeds/telephony.index; fi\n'
+                                 '  command git clone -q "$FEED_REMOTE" feeds/luci\n'
+                                 '  if [ "$FAIL" = feed-root ]; then mkdir -p feeds/packages/.git; fi\n'
                                  'fi\n')
                 feeds.chmod(0o755)
                 commit(source, 'prepared snapshot fixture')
@@ -95,14 +102,17 @@ class RevisionLogTests(unittest.TestCase):
                 phase_block = block.replace('/build-record/', str(base / 'build-record') + '/')
                 result = subprocess.run(['bash', '-eo', 'pipefail', '-c', stub + phase_block],
                                         cwd=base, env=env, text=True, capture_output=True)
-                expected = 1 if phase in ('update', 'install', 'feed-root') else (19 if phase else 0)
+                expected = 1 if phase in ('update', 'index', 'install', 'feed-root') else (19 if phase else 0)
                 self.assertEqual(result.returncode, expected, result.stderr)
                 if phase == 'feed-root':
-                    self.assertIn('Invalid feed checkout: feeds/luci', result.stdout)
+                    self.assertIn('Invalid feed checkout: feeds/packages', result.stdout)
                 calls = (base / 'calls').read_text()
                 if phase.startswith('link-'):
                     self.assertNotIn('feeds update', calls)
                     self.assertEqual('link-dl' in calls, phase == 'link-dl')
+                if phase == 'index':
+                    self.assertNotIn('feeds install', calls)
+                    self.assertIn('telephony.index', result.stderr)
                 if phase:
                     self.assertNotIn('\nkey\n', '\n' + calls)
                     self.assertFalse((base / 'output').exists())
