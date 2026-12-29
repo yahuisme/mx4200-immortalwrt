@@ -177,7 +177,7 @@ def restore(root, cache, expected):
     if archive is None:
         print('cold toolchain')
         return False
-    if (cache / 'key').read_text().strip() != expected:
+    if (cache / 'key').read_bytes() != expected.encode() + b'\n':
         raise ValueError('toolchain key mismatch')
     toolchain_archive.extract(archive, root)
     validate_artifacts(root)

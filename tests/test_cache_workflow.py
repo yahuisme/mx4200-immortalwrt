@@ -156,6 +156,10 @@ class WorkflowTests(unittest.TestCase):
         stub = r"""
         exec 3<>start 4<>finish
         docker_exec() {
+            if [[ "$*" == 'DK python3 /cache-scripts/cache.py dl /dlcache /dlarchive unused' ]]; then
+                printf 'done\n' >&4
+                return
+            fi
             [[ "$*" == 'DK python3 /cache-scripts/cache.py ccache /compiler /ccarchive unused' ]] || return 42
             printf 'ready\n' >&3
             read -rt 3 <&4 || return 43
@@ -163,7 +167,6 @@ class WorkflowTests(unittest.TestCase):
         }
         sudo() {
             read -rt 3 <&3 || return 44
-            printf 'done\n' >&4
             printf 'save=true\n'
         }
         """
@@ -208,21 +211,19 @@ class WorkflowTests(unittest.TestCase):
                     # Only trusted local workflow comparisons and fixture literals;
                     # no event input, network data, or builtins are evaluated.
                     self.assertEqual(eval(condition.replace('&&', ' and '), {'__builtins__': {}}), expected)
-            values = {'steps.dl_changed.outputs.save': changed,
-                      'steps.tc_restore.outputs.hit': 'true'}
-            block = render(step('Prepare build caches')['run'], values)
-            # This check isolates packing; complete merged execution is tested separately.
-            block = block.split('python3 scripts/cache_helper.py admit', 1)[0]
-            stub = 'docker_exec() { printf "%s\\n" "$*"; }; sudo() { :; };\n'
-            result = subprocess.run(['bash', '-e', '-c', stub + block], capture_output=True, text=True)
+            stub = r"""
+            docker_exec() { echo "$*"; }
+            sudo() { echo "save=$CHANGED"; }
+            """
+            result = subprocess.run(['bash', '-e', '-c', stub + check['run']], capture_output=True, text=True,
+                                    env=dict(os.environ, CHANGED=changed, GITHUB_OUTPUT=os.devnull))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual('cache.py dl /dlcache' in result.stdout, changed == 'true')
-            self.assertNotIn('cache.py ccache /compiler', result.stdout)
+            self.assertIn('cache.py ccache /compiler', result.stdout)
 
     def test_only_clean_toolchain_rejections_are_optional(self):
         block = render(step('Prepare build caches')['run'], {
-            'steps.tc_restore.outputs.hit': 'false', 'steps.tc_repair.outputs.save': 'true',
-            'steps.dl_changed.outputs.save': 'false'})
+            'steps.tc_restore.outputs.hit': 'false', 'steps.tc_repair.outputs.save': 'true'})
         block = block.split('python3 scripts/cache_helper.py admit', 1)[0]
         stub = 'docker_exec() { return "$RC"; }; sudo() { if [ "$1" = rm ]; then "$@"; fi; };\n'
         for code in (42, 125):
