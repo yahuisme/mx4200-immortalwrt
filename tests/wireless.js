@@ -16,7 +16,7 @@ function E(tag, attrs = {}, children = []) {
 }
 String.prototype.format = function(...args) { return this.replace(/%[dhs]/g, () => args.shift()); };
 const freqs = [{ band: 2, channel: 1 }, { band: 5, channel: 36, mhz: 5180 }, { band: 6, channel: 37 }];
-async function page(configs, frequencies = freqs) {
+async function page(configs, frequencies = freqs, info = null) {
     const devices = configs.map((cfg, i) => ({ getName: () => `radio${i}`, get: k => cfg[k], isDisabled: () => cfg.disabled === '1', getScanList: cfg.scan }));
     const env = {
         view: { extend: v => v }, rpc: { declare: ({ method, reject, nobatch }) => async name => {
@@ -24,14 +24,18 @@ async function page(configs, frequencies = freqs) {
                 assert(reject && nobatch);
                 return devices.find(d => d.getName() === name).getScanList();
             }
-            if (method === 'info') return { bssid: '00:11:22:33:44:55', channel: 36, center_chan1: 36 };
+            if (method === 'info') return info ?? { bssid: '00:11:22:33:44:55', channel: 36, center_chan1: 36 };
             return frequencies;
         } },
         network: { getWifiDevices: async () => devices },
         ui: { createHandlerFn: (v, k) => v[k].bind(v), tabs: { initTabGroup() {} } }, poll: { add() {} },
         L: { bind: (fn, self, ...args) => fn.bind(self, ...args), resource: s => s },
         document, E, _: s => s, random: { derive_color: () => '#123456' },
-        cbi_update_table(table, rows, placeholder) { table.width = rows[0]?.[3]?.textContent; table.textContent = rows.length || placeholder || 'empty'; },
+        cbi_update_table(table, rows, placeholder) {
+            table.entries = rows;
+            table.width = rows[0]?.[3]?.textContent;
+            table.textContent = rows.length || placeholder || 'empty';
+        },
         requestAnimationFrame() {}
     };
     const view = Function(...Object.keys(env), fs.readFileSync(`${process.argv[2]}/modules/luci-mod-status/htdocs/luci-static/resources/view/status/channel_analysis.js`, 'utf8'))(...Object.values(env));
@@ -63,6 +67,49 @@ async function geometry() {
     assert.equal(table.width, '160 MHz');
     assert.deepEqual(await lines(106), split);
     console.log('OK: separate and contiguous centers');
+}
+async function expiry() {
+    const ap = {band:5, channel:36, bssid:'11:22:33:44:55:66', signal:-47};
+    let visible = true;
+    const { view } = await page([{band:'5g', scan:async () => visible ? [{...ap}] : []}]);
+    view.active_tab = 'radio05';
+    const radio = view.radios.radio05;
+    const refresh = async (present, count) => {
+        visible = present;
+        await view.handleScanRefresh();
+        assert.equal(radio.table.entries.length, count);
+        assert.equal(Object.keys(radio.scanCache).length, count);
+        assert.equal(radio.graph.graph.querySelectorAll('g').length, count);
+        if (count) {
+            const badge = radio.table.entries[0][0];
+            assert.equal(badge.querySelector('[data-signal]').dataset.signal, '-47');
+            assert.equal(badge.style.opacity, present ? '' : '0.5');
+            assert.equal(radio.graph.graph.querySelector('g').style.opacity, badge.style.opacity);
+        }
+    };
+    await refresh(true, 1);
+    await refresh(false, 1);
+    await refresh(true, 1);
+    await refresh(false, 1);
+    await refresh(false, 0);
+    await refresh(false, 0);
+    await refresh(true, 1);
+    console.log('OK: one missed scan, expiry and reappearance');
+}
+async function localMarker() {
+    const info = {bssid:'00:11:22:33:44:55', channel:36, frequency:5180, center_chan1:36, htmode:'HE20'};
+    const { view } = await page([{band:'5g', scan:async () => []}], freqs, info);
+    view.active_tab = 'radio05';
+    const radio = view.radios.radio05;
+    for (const signal of [-53, -71, undefined]) {
+        info.signal = signal;
+        await view.handleScanRefresh();
+        assert.equal(radio.table.entries.length, 1);
+        assert.equal(radio.table.entries[0][0], '—');
+        assert.equal(info.signal, signal);
+        assert.equal(radio.graph.graph.querySelector('g text').getAttribute('y'), '38');
+    }
+    console.log('OK: local marker does not report RSSI');
 }
 async function retry() {
     let fail = false, count = 0;
@@ -106,5 +153,5 @@ async function indoor() {
     assert.equal(warning.style.display, 'none');
     console.log('OK: indoor restriction after filtered channel');
 }
-for (const test of [geometry, retry, indoor])
+for (const test of [geometry, retry, expiry, localMarker, indoor])
     test().catch(e => { console.error(e); process.exitCode = 1; });

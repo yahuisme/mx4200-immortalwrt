@@ -151,6 +151,9 @@ python3() {
             mirrors.parent.mkdir()
             mirror_bytes = b'{"@GNU":[\n "https://mirrors.ustc.edu.cn/gnu",\n "https://ftp.gnu.org/gnu"\n]}\n'
             mirrors.write_bytes(mirror_bytes)
+            ath = root / 'package/kernel/mac80211/ath.mk'
+            ath.parent.mkdir(parents=True)
+            ath.write_bytes((ROOT / 'tests/fixtures/ath-options.mk').read_bytes())
             ppe = root / 'target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_ppe_main.c'
             ppe.parent.mkdir(parents=True)
             ppe.write_bytes((ROOT / 'tests/fixtures/qca-ppe-setup.c').read_bytes())
@@ -204,7 +207,8 @@ python3() {
 }
 '''
             result = subprocess.run(['bash', '-euo', 'pipefail', '-c', boundary + CUSTOM.read_text().replace(
-                                        '/cache-scripts/qca-ppe-shared-lane.patch', str(ROOT / 'scripts/qca-ppe-shared-lane.patch'))],
+                                        '/cache-scripts/qca-ppe-shared-lane.patch', str(ROOT / 'scripts/qca-ppe-shared-lane.patch')).replace(
+                                        '/cache-scripts/ath11k-options.patch', str(ROOT / 'scripts/ath11k-options.patch'))],
                                     cwd=root, env=env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue((root / 'tmp/info/.targetinfo-qualcommax').is_file())
@@ -218,6 +222,11 @@ python3() {
             for package, name in [('package/network/utils/iwinfo', 'iwinfo'), (status, 'luci')]:
                 installed = root / package / 'patches/998-scan.patch'
                 self.assertEqual(installed.read_bytes(), (ROOT / f'user/default/{name}-scan.patch').read_bytes())
+            legacy, shared = ath.read_text().split('menu "Common Atheros wireless driver options"')
+            self.assertIn('config PACKAGE_ATH_DFS', legacy)
+            self.assertIn('config PACKAGE_ATH_DYNACK', legacy)
+            self.assertIn('depends on PACKAGE_kmod-ath || PACKAGE_kmod-ath11k', shared)
+            self.assertIn('config ATH_USER_REGD', shared)
             setup = ppe.read_text()
             self.assertIn('mode != PHY_INTERFACE_MODE_PSGMII', setup)
             self.assertIn('pcs->ops->pcs_config(', setup)
