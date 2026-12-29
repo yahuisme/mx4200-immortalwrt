@@ -147,6 +147,11 @@ jobs:
           done
           started=$SECONDS
           make defconfig
+          # scan.mk can return success after a failed package dump.
+          if [ -d logs ]; then
+            failed=$(find logs -name dump.txt -print -quit)
+            if [ -n "$failed" ]; then echo "::error::Metadata scan failed: $failed" >&2; exit 1; fi
+          fi
           echo "Source timing: defconfig=$((SECONDS - started))s"
           python3 /cache-scripts/check_defaults.py .config tmp/.packageinfo "$DK_PROFILE/config.diff"
           # Host LLVM is optional upstream; this lean image does not provide it.

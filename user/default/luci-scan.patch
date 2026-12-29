@@ -9,37 +9,148 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
  'require request';
  'require network';
  'require ui';
-@@ -68,7 +67,6 @@
+@@ -12,6 +11,16 @@
+ 		object: 'iwinfo',
+ 		method: 'freqlist',
+ 		params: [ 'device' ],
++		expect: { results: [] }
++	}),
++
++	// Unlike general wireless surveys, a failed scan must not look like an empty tab.
++	callScan: rpc.declare({
++		object: 'iwinfo',
++		method: 'scan',
++		params: [ 'device' ],
++		nobatch: true,
++		reject: true,
+ 		expect: { results: [] }
+ 	}),
  
- 			line.setAttribute('style', 'fill:'+color+'4f'+';stroke:'+color+';stroke-width:0.5');
+@@ -57,59 +66,64 @@
+ 		const step = chan_analysis.col_width;
+ 		const height_diff = (height-(height-(res.signal*-4)));
+ 
+-		if (scanCache[res.bssid].color == null)
+-			scanCache[res.bssid].color = random.derive_color(res.bssid);
+-
+-		if (scanCache[res.bssid].graph == null || scanCache[res.bssid].graph === undefined) {
+-			const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+-			const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+-			const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+-			const color = scanCache[res.bssid].color;
+-
+-			line.setAttribute('style', 'fill:'+color+'4f'+';stroke:'+color+';stroke-width:0.5');
++		const entry = scanCache[res.bssid];
++		const ns = 'http://www.w3.org/2000/svg';
++		if (entry.color == null)
++			entry.color = random.derive_color(res.bssid);
++		const color = entry.color;
++
++		if (entry.graph == null) {
++			const group = document.createElementNS(ns, 'g');
++			const text = document.createElementNS(ns, 'text');
  			text.setAttribute('style', 'fill:'+color+';font-size:9pt; font-family:sans-serif; text-shadow:1px 1px 1px #000');
 -			text.appendChild(document.createTextNode(res.ssid || res.bssid));
- 
- 			group.appendChild(line);
+-
+-			group.appendChild(line);
  			group.appendChild(text);
-@@ -77,13 +75,20 @@
- 			scanCache[res.bssid].graph = { group : group, line : line, text : text };
- 		}
- 
-+		const graph = scanCache[res.bssid].graph;
-+		const label = res.ssid || res.bssid;
-+		if (graph.text.textContent !== label)
-+			graph.text.textContent = label;
-+		if (channel_width <= 2 && graph.main) {
+-
+ 			chan_analysis.graph.firstElementChild.appendChild(group);
+-			scanCache[res.bssid].graph = { group : group, line : line, text : text };
+-		}
+-
+-		channels.forEach(function(channel) {
+-			if (channel_width > 2) {
+-				if (!("main" in scanCache[res.bssid].graph)) {
+-					const main = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+-					main.setAttribute('style', 'fill:url(#GradientVerticalCenteredBlack)');
+-					scanCache[res.bssid].graph.group.appendChild(main);
+-					chan_analysis.graph.firstElementChild.lastElementChild.appendChild(main);
+-					scanCache[res.bssid].graph["main"] = main;
+-				}
+-				const main_offset = offset_tbl[res.channel];
+-				const points = [
+-					(main_offset-(step*(2  )))+','+height,
+-					(main_offset-(step*(2-1)))+','+height_diff,
+-					(main_offset+(step*(2-1)))+','+height_diff,
+-					(main_offset+(step*(2  )))+','+height
+-				];
+-				scanCache[res.bssid].graph.main.setAttribute('points', points);
+-			}
+-
+-			const chan_offset = offset_tbl[channel];
+-			const points = [
+-				(chan_offset-(step*(channel_width  )))+','+height,
+-				(chan_offset-(step*(channel_width-1)))+','+height_diff,
+-				(chan_offset+(step*(channel_width-1)))+','+height_diff,
+-				(chan_offset+(step*(channel_width  )))+','+height
++			entry.graph = { group: group, lines: [], text: text };
++		}
++
++		const graph = entry.graph;
++		function points(channel, width) {
++			const offset = offset_tbl[channel];
++			return [
++				(offset-step*width)+','+height,
++				(offset-step*(width-1))+','+height_diff,
++				(offset+step*(width-1))+','+height_diff,
++				(offset+step*width)+','+height
+ 			];
+-
+-			scanCache[res.bssid].graph.text.setAttribute('x', offset_tbl[res.channel]-step);
+-			scanCache[res.bssid].graph.text.setAttribute('y', height_diff - 2);
+-			scanCache[res.bssid].graph.line.setAttribute('points', points);
+-			scanCache[res.bssid].graph.group.style.zIndex = res.signal*-1;
+-			scanCache[res.bssid].graph.group.style.opacity = res.stale ? '0.5' : null;
+-		})
++		}
++
++		channels = channels.filter(channel => Number.isFinite(offset_tbl[channel]));
++		while (graph.lines.length > channels.length)
++			graph.lines.pop().remove();
++		channels.forEach(function(channel, index) {
++			if (!graph.lines[index]) {
++				const line = document.createElementNS(ns, 'polyline');
++				line.setAttribute('style', 'fill:'+color+'4f'+';stroke:'+color+';stroke-width:0.5');
++				graph.group.insertBefore(line, graph.text);
++				graph.lines.push(line);
++			}
++			graph.lines[index].setAttribute('points', points(channel, channel_width));
++		});
++
++		if (channel_width > 2) {
++			if (!graph.main) {
++				graph.main = document.createElementNS(ns, 'polyline');
++				graph.main.setAttribute('style', 'fill:url(#GradientVerticalCenteredBlack)');
++				graph.group.appendChild(graph.main);
++			}
++			graph.main.setAttribute('points', points(res.channel, 2));
++		} else if (graph.main) {
 +			graph.main.remove();
 +			delete graph.main;
 +		}
- 		channels.forEach(function(channel) {
- 			if (channel_width > 2) {
- 				if (!("main" in scanCache[res.bssid].graph)) {
- 					const main = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
- 					main.setAttribute('style', 'fill:url(#GradientVerticalCenteredBlack)');
- 					scanCache[res.bssid].graph.group.appendChild(main);
--					chan_analysis.graph.firstElementChild.lastElementChild.appendChild(main);
- 					scanCache[res.bssid].graph["main"] = main;
- 				}
- 				const main_offset = offset_tbl[res.channel];
-@@ -185,24 +190,22 @@
++
++		const label = res.ssid || res.bssid;
++		if (graph.text.textContent !== label)
++			graph.text.textContent = label;
++		graph.text.setAttribute('x', offset_tbl[res.channel]-step);
++		graph.text.setAttribute('y', height_diff - 2);
++		graph.group.style.zIndex = res.signal*-1;
++		graph.group.style.opacity = res.stale ? '0.5' : null;
+ 	},
+ 
+ 	create_channel_graph(chan_analysis, freq_tbl, band) {
+@@ -162,7 +176,8 @@
+ 				/* Check if we are transitioning to another 5/6Ghz band range */
+ 				if ((next_channel - channel) == 4) {
+ 					for (let j=1; j < 4; j++) {
+-						chan_analysis.offset_tbl[channel+j] = curr_offset+step;
++						if (band != 6 || channel+j != 2) /* 5935 MHz is not between channels 1 and 5. */
++							chan_analysis.offset_tbl[channel+j] = curr_offset+step;
+ 						if (j == 2)
+ 							createGraphHLine(G,curr_offset+step, 0.1, 0);
+ 						else
+@@ -185,24 +199,22 @@
  			}
  		}
  		createGraphHLine(G,curr_offset+step, 0.1, 1);
@@ -66,14 +177,15 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
  		let q;
  
 -		return Promise.all([
-+		return radio.pending = Promise.all([
- 			radio.dev.getScanList(),
+-			radio.dev.getScanList(),
 -			this.callInfo(radio.dev.getName())
++		return radio.pending = Promise.all([
++			this.callScan(radio.dev.getName()),
 +			this.callInfo(radio.dev.getName()).catch(() => null)
  		]).then(L.bind(function([results, local_wifi]) {
  			const table = radio.table;
  			const chan_analysis = radio.graph;
-@@ -211,47 +214,52 @@
+@@ -211,47 +223,52 @@
  
  			const rows = [];
  
@@ -97,11 +209,11 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
 +
 +				const center_channels = [local_wifi.center_chan1];
 +				const chan_width_text = local_wifi.htmode.replace(/[EV]*H[TE]/,''); /* Handle HT VHT HE EHT */
-+				let chan_width = parseInt(chan_width_text)/10;
++				const chan_width = parseInt(chan_width_text)/10;
 +
-+				if (local_wifi.center_chan2) {
++				if (chan_width_text == '80+80' && local_wifi.center_chan2 &&
++				    Math.abs(local_wifi.center_chan2 - local_wifi.center_chan1) > 16) {
 +					center_channels.push(local_wifi.center_chan2);
-+					chan_width = 8;
 +				}
 +
 +				local_wifi.signal = -10;
@@ -166,7 +278,7 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
  			}
  
  			for (let k in scanCache)
-@@ -284,8 +292,6 @@
+@@ -284,8 +301,6 @@
  				let chan_width = 2;
  
  				/* Skip WiFi not supported by the current band */
@@ -175,7 +287,69 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
  				if (chan_analysis.offset_tbl[res.channel] == null)
  					continue;
  
-@@ -385,11 +391,10 @@
+@@ -326,8 +341,8 @@
+ 							if (diff == 8) {
+ 								chan_width = 16;
+ 								res.channel_width = "160 MHz";
+-								center_channels.push(res.vht_operation.center_freq_2);
+-							} else if (diff > 8) {
++								center_channels[0] = res.vht_operation.center_freq_2;
++							} else if (diff > 16) { /* Centers must be more than 80 MHz apart. */
+ 								chan_width = 8;
+ 								res.channel_width = "80+80 MHz";
+ 								center_channels.push(res.vht_operation.center_freq_2);
+@@ -336,7 +351,9 @@
+ 					} else if (res.vht_operation.channel_width == 8080) {
+ 						res.channel_width = "80+80 MHz";
+ 						chan_width = 8;
+-						center_channels.push(res.vht_operation.center_freq_2);
++						if (res.vht_operation.center_freq_2 &&
++						    Math.abs(res.vht_operation.center_freq_2 - center_channels[0]) > 16)
++							center_channels.push(res.vht_operation.center_freq_2);
+ 					} else if (res.vht_operation.channel_width == 160) {
+ 						res.channel_width = "160 MHz";
+ 						chan_width = 16;
+@@ -344,6 +361,7 @@
+ 				}
+ 
+ 				if (res.he_operation?.channel_width > 20) {
++					center_channels.length = 1; /* HE replaces VHT geometry. */
+ 					center_channels[0] = res.he_operation.center_freq_1;
+ 					chan_width = res.he_operation.channel_width / 10;
+ 					switch (res.he_operation.channel_width) {
+@@ -353,17 +371,28 @@
+ 						case 80:
+ 							res.channel_width = "80 MHz";
+ 							break;
+-						case 160:
++						case 160: {
++							/* HE 6 GHz encodes both 160 and 80+80 with the same width. */
++							const center2 = res.he_operation.center_freq_2;
++							const diff = center2 ? Math.abs(center2 - center_channels[0]) : 0;
+ 							res.channel_width = "160 MHz";
+-							center_channels.push(res.he_operation.center_freq_2);
++							if (diff == 8) {
++								center_channels[0] = center2;
++							} else if (diff > 16) {
++								chan_width = 8;
++								res.channel_width = "80+80 MHz";
++								center_channels.push(center2);
++							}
+ 							break;
++						}
+ 					}
+ 				}
+ 
+ 				if (res.eht_operation?.channel_width == 320) {
+ 					chan_width = 32;
+ 					res.channel_width = "320 MHz";
+-					center_channels.push(res.eht_operation.center_freq_2);
++					center_channels.length = 1;
++					center_channels[0] = res.eht_operation.center_freq_2;
+ 				}
+ 
+ 				this.add_wifi_to_graph(chan_analysis, res, scanCache, center_channels, chan_width);
+@@ -385,11 +414,15 @@
  
  			cbi_update_table(table, rows);
  
@@ -186,12 +360,17 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
 -		}, this))
 +			radio.loadedOnce = true;
 +		}, this)).catch(() => {
++			radio.loadedOnce = false;
++			for (const entry of Object.values(radio.scanCache))
++				entry.graph?.group.remove();
++			radio.scanCache = {};
++			radio.localBssid = null;
 +			cbi_update_table(radio.table, [], _('Error'));
 +		}).finally(() => { radio.pending = null; });
  	},
  
  	radios: {},
-@@ -415,7 +420,7 @@
+@@ -415,7 +448,7 @@
  				for (let d of data) {
  					ret[d.getName()] = { dev : d };
  
@@ -200,7 +379,7 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
  					.then(L.bind(function(radio, data) {
  						ret[radio.getName()].freq = data;
  					}, this, d)));
-@@ -472,10 +477,11 @@
+@@ -472,10 +505,11 @@
  					graph: csvg,
  					offset_tbl: {},
  					col_width: 0,
@@ -214,7 +393,7 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
  					dev: wifiDevs[ifname].dev,
  					band: band,
  					graph: graph_data,
-@@ -484,18 +490,21 @@
+@@ -484,18 +518,21 @@
  					loadedOnce: false,
  				};
  

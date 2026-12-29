@@ -12,7 +12,7 @@ class RevisionLogTests(unittest.TestCase):
     def test_nested_prepare_logs_and_failures(self):
         block = render(step('inputs')['run'], {}).replace(
             '/cache-scripts/luci-overview.patch', str(Path('scripts/luci-overview.patch').resolve()))
-        for phase in ('', 'fetch', 'git-access', 'feed-revision', 'feed-root', 'link-bin', 'link-dl', 'update', 'index', 'install', 'custom', 'go-floor', 'go-hook', 'defconfig', 'defaults'):
+        for phase in ('', 'fetch', 'git-access', 'feed-revision', 'feed-root', 'link-bin', 'link-dl', 'update', 'index', 'partial', 'install', 'custom', 'go-floor', 'go-hook', 'defconfig', 'defaults'):
             with self.subTest(phase=phase), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 source = base / 'source'
@@ -48,6 +48,7 @@ class RevisionLogTests(unittest.TestCase):
                                  '  mkdir -p feeds\n'
                                  '  for f in packages luci routing telephony; do echo ok > "feeds/$f.index"; done\n'
                                  '  if [ "$FAIL" = index ]; then : > feeds/telephony.index; fi\n'
+                                 '  if [ "$FAIL" = partial ]; then mkdir -p logs/feeds/luci/bad; : > logs/feeds/luci/bad/dump.txt; fi\n'
                                  '  command git clone -q "$FEED_REMOTE" feeds/luci\n'
                                  '  if [ "$FAIL" = feed-root ]; then mkdir -p feeds/packages/.git; fi\n'
                                  'fi\n')
@@ -102,7 +103,7 @@ class RevisionLogTests(unittest.TestCase):
                 phase_block = block.replace('/build-record/', str(base / 'build-record') + '/')
                 result = subprocess.run(['bash', '-eo', 'pipefail', '-c', stub + phase_block],
                                         cwd=base, env=env, text=True, capture_output=True)
-                expected = 1 if phase in ('update', 'index', 'install', 'feed-root') else (19 if phase else 0)
+                expected = 1 if phase in ('update', 'index', 'partial', 'install', 'feed-root') else (19 if phase else 0)
                 self.assertEqual(result.returncode, expected, result.stderr)
                 if phase == 'feed-root':
                     self.assertIn('Invalid feed checkout: feeds/packages', result.stdout)
@@ -113,6 +114,8 @@ class RevisionLogTests(unittest.TestCase):
                 if phase == 'index':
                     self.assertNotIn('feeds install', calls)
                     self.assertIn('telephony.index', result.stderr)
+                if phase == 'partial':
+                    self.assertIn('logs/feeds/luci/bad/dump.txt', result.stderr)
                 if phase:
                     self.assertNotIn('\nkey\n', '\n' + calls)
                     self.assertFalse((base / 'output').exists())

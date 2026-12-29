@@ -127,6 +127,8 @@ python3() {
                 (root / name).write_bytes((ROOT / 'tests/fixtures/snapshot-apk-current' / name).read_bytes())
             (root / 'tmp/info').mkdir(parents=True)
             (root / 'tmp/.packageinfo').write_text('old metadata')
+            (root / 'tmp/info/.targetinfo-qualcommax').touch()
+            (root / 'tmp/info/.scan-packageinfo.stamp').touch()
             dts = root / 'target/linux/qualcommax/dts/ipq8174-homewrk.dts'
             dts.parent.mkdir(parents=True)
             original_dts = (ROOT / 'tests/fixtures/homewrk/ipq8174-homewrk.dts').read_text()
@@ -205,6 +207,8 @@ python3() {
                                         '/cache-scripts/qca-ppe-shared-lane.patch', str(ROOT / 'scripts/qca-ppe-shared-lane.patch'))],
                                     cwd=root, env=env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue((root / 'tmp/info/.targetinfo-qualcommax').is_file())
+            self.assertFalse((root / 'tmp/info/.scan-packageinfo.stamp').exists())
             self.assertEqual((root / 'calls').read_text().splitlines(),
                              ['preflight', 'homewrk', 'ath11k', 'packages', 'prepare', 'settings'])
             self.assertEqual(native.read_bytes(), (ROOT / 'user/default/firewall4-fullcone.patch').read_bytes())

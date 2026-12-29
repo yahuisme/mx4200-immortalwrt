@@ -58,5 +58,4 @@ bash /cache-scripts/packages.sh "$DK_OPENWRT"
 python3 /cache-scripts/external_packages.py prepare "$DK_OPENWRT"
 bash /cache-scripts/settings.sh
 # Replaced package recipes must be reindexed by the final defconfig.
-rm -rf tmp/info
-rm -f tmp/.packageinfo
+rm -f tmp/info/.*packageinfo* tmp/.packageinfo
