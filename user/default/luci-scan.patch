@@ -28,7 +28,8 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
  
 @@ -55,61 +64,68 @@
  		const offset_tbl = chan_analysis.offset_tbl;
- 		const height = chan_analysis.graph.offsetHeight - 2;
+-		const height = chan_analysis.graph.offsetHeight - 2;
++		const height = chan_analysis.height;
  		const step = chan_analysis.col_width;
 -		const height_diff = (height-(height-(res.signal*-4)));
 +		const height_diff = res.local ? 40 : -4 * res.signal;
@@ -430,7 +431,7 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
  					dev: wifiDevs[ifname].dev,
  					band: band,
  					graph: graph_data,
-@@ -484,18 +522,40 @@
+@@ -484,18 +522,41 @@
  					loadedOnce: false,
  				};
  
@@ -443,6 +444,7 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
 +					const width = csvg.offsetWidth;
 +					if (width === graph_data.width || (!width && graph_data.col_width))
 +						return;
++					graph_data.height = csvg.offsetHeight - 2;
 +					if (graph_data.col_width)
 +						csvg.replaceChildren(svg.firstElementChild.cloneNode(true));
 +					graph_data.width = width;

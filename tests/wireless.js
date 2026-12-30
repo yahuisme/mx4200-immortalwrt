@@ -47,6 +47,21 @@ async function page(configs, frequencies = freqs, info = null) {
     const dom = view.render(await view.load());
     return { dom, view };
 }
+async function hiddenScan() {
+    const scan = async () => [{band:5, channel:36, bssid:'11:22:33:44:55:66', signal:-50}];
+    const { view } = await page([{band:'5g', radio:'0', scan}]);
+    view.active_tab = 'radio05';
+    const el = view.radios.radio05.graph.graph;
+    let visible = true;
+    Object.defineProperty(el, 'offsetWidth', {get: () => visible ? 642 : 0});
+    Object.defineProperty(el, 'offsetHeight', {get: () => visible ? 400 : 0});
+    const pending = view.handleScanRefresh();
+    visible = false;
+    await pending;
+    visible = true;
+    view.radios.radio05.layout();
+    assert.match(el.querySelector('g polyline').getAttribute('points'), /,398$/);
+}
 async function geometry() {
     const f = [36,40,44,48,52,56,60,64,100,104,108,112].map(channel => ({band:5, channel, mhz:5000+5*channel}));
     const op = {channel_width:80, center_freq_1:42};
@@ -186,5 +201,5 @@ async function indoor() {
     assert.equal(warning.style.display, 'none');
     console.log('OK: indoor restriction after filtered channel');
 }
-for (const test of [geometry, resize, retry, expiry, localMarker, indoor])
+for (const test of [hiddenScan, geometry, resize, retry, expiry, localMarker, indoor])
     test().catch(e => { console.error(e); process.exitCode = 1; });
