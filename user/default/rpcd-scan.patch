@@ -1,0 +1,24 @@
+Subject: [PATCH] rpcd: distinguish iwinfo scan errors from empty results
+
+--- a/iwinfo.c
++++ b/iwinfo.c
+@@ -389,11 +389,18 @@
+ 	if (rv)
+ 		return rv;
+ 
++	len = 0;
++	if (iw->scanlist(ifname, res, &len))
++	{
++		rpc_iwinfo_close();
++		return UBUS_STATUS_UNKNOWN_ERROR;
++	}
++
+ 	blob_buf_init(&buf, 0);
+ 
+ 	c = blobmsg_open_array(&buf, "results");
+ 
+-	if (!iw->scanlist(ifname, res, &len) && (len > 0))
++	if (len > 0)
+ 	{
+ 		for (i = 0; i < len; i += sizeof(struct iwinfo_scanlist_entry))
+ 		{

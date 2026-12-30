@@ -53,6 +53,30 @@ class FinalConfigTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), raw)
         self.assertEqual(path.stat().st_mtime_ns, self.tc.EPOCH * 1_000_000_000)
         self.assertEqual(self.tb.configuration(self.root)[0], raw)
+
+    def test_only_audited_ath_regulatory_menu_is_package_local(self):
+        before = self.keys()
+        menu = (b'\n#\n# Common Atheros wireless driver options\n#\n'
+                b'CONFIG_ATH_USER_REGD=y\n# CONFIG_PACKAGE_ATH_DEBUG is not set\n'
+                b'# end of Common Atheros wireless driver options\n\n')
+        for value in (b'CONFIG_ATH_USER_REGD=y', b'# CONFIG_ATH_USER_REGD is not set'):
+            raw = self.raw + menu.replace(b'CONFIG_ATH_USER_REGD=y', value)
+            self.put('.config', raw)
+            self.assertEqual(before, self.keys())
+            self.assertEqual(self.tb.configuration(self.root)[0], raw)
+        for other in (menu.replace(b'=y', b'=n'), menu.replace(b'=y', b'=m'),
+                      menu.replace(b'# CONFIG_PACKAGE_ATH_DEBUG is not set', b'CONFIG_PACKAGE_ATH_DEBUG=y'),
+                      menu + b'CONFIG_KERNEL_DEBUG_INFO=y\n', b'CONFIG_ATH_USER_REGD=y\n'):
+            self.put('.config', self.raw + other)
+            for old, new in zip(before, self.keys()):
+                self.assertNotEqual(old, new)
+
+        duplicate = self.raw + menu + menu
+        self.assertEqual(self.tc.cache_config.fingerprint_bytes(duplicate), duplicate)
+        self.put('.config', duplicate)
+        with self.assertRaisesRegex(ValueError, 'unsupported generated'):
+            self.tb.configuration(self.root)
+
     def test_inactive_boost_selectors_do_not_invalidate_either_cache(self):
         before = self.keys()
         selectors = ('context', 'coroutine', 'fiber')

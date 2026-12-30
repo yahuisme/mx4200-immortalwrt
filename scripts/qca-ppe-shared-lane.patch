@@ -3,7 +3,7 @@ Subject: [PATCH] qualcommax: qca_ppe: set up the shared PHY lane before the PHYs
 Upstream: https://github.com/openwrt/openwrt/commit/60bf4f5a2905269513e433552f2cf7498f274857
 
 Set up the shared lane before qca807x resets the PHY SerDes.
-Adapt the setup context for ImmortalWrt without ft_stopped.
+Anchor the call before the blank line shared by both setup variants.
 
 --- a/target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_ppe_main.c
 +++ b/target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_ppe_main.c
@@ -43,14 +43,11 @@ Adapt the setup context for ImmortalWrt without ft_stopped.
  static int qca_ppe_setup(struct dsa_switch *ds)
  {
  	struct qca_ppe_priv *priv = ds_to_priv(ds);
-@@ -979,6 +1008,10 @@ static int qca_ppe_setup(struct dsa_switch *ds)
+@@ -979,3 +1008,7 @@ static int qca_ppe_setup(struct dsa_switch *ds)
  	u32 val;
  	int i, ret;
- 
++
 +	ret = ppe_shared_lane_init(ds);
 +	if (ret)
 +		return ret;
-+
- 	port_mask = BIT(num_ports) - 1;
- 	frame_size = PPE_DEFAULT_MTU + 2 * VLAN_HLEN;
  

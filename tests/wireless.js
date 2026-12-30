@@ -36,6 +36,10 @@ async function page(configs, frequencies = freqs, info = null) {
             table.width = rows[0]?.[3]?.textContent;
             table.textContent = rows.length || placeholder || 'empty';
         },
+        ResizeObserver: class {
+            constructor(callback) { this.callback = callback; }
+            observe(el) { el.resize = () => this.callback([{ target: el }]); }
+        },
         requestAnimationFrame() {}
     };
     const view = Function(...Object.keys(env), fs.readFileSync(`${process.argv[2]}/modules/luci-mod-status/htdocs/luci-static/resources/view/status/channel_analysis.js`, 'utf8'))(...Object.values(env));
@@ -111,6 +115,35 @@ async function localMarker() {
     }
     console.log('OK: local marker does not report RSSI');
 }
+async function resize() {
+    let scans = 0, width = 642;
+    const { view } = await page([{scan:async () => {
+        scans++;
+        return [{band:5,channel:36,bssid:'11:22:33:44:55:66',signal:-50}];
+    }}]);
+    view.active_tab = 'radio05';
+    const { graph, table } = view.radios.radio05;
+    const el = graph.graph;
+    Object.defineProperty(el, 'offsetWidth', {get: () => width});
+    await view.handleScanRefresh();
+    const points = () => el.querySelector('g polyline').getAttribute('points');
+    const wide = points(), grid = el.querySelectorAll('line').length;
+    width = 0;
+    el.resize?.();
+    assert.equal(points(), wide);
+    width = 322;
+    el.resize?.();
+    assert.notEqual(points(), wide);
+    assert.equal(graph.offset_tbl[36], 160);
+    width = 642;
+    el.resize?.();
+    assert.equal(points(), wide);
+    assert.equal(el.querySelectorAll('line').length, grid);
+    assert.equal(el.querySelectorAll('g polyline').length, 1);
+    assert.equal(table.entries.length, 1);
+    assert.equal(scans, 1);
+    console.log('OK: resize reuses scan results');
+}
 async function retry() {
     let fail = false, count = 0;
     const { view } = await page([{band:'5g', scan:async () => {
@@ -153,5 +186,5 @@ async function indoor() {
     assert.equal(warning.style.display, 'none');
     console.log('OK: indoor restriction after filtered channel');
 }
-for (const test of [geometry, retry, expiry, localMarker, indoor])
+for (const test of [geometry, resize, retry, expiry, localMarker, indoor])
     test().catch(e => { console.error(e); process.exitCode = 1; });

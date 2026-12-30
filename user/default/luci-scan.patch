@@ -26,7 +26,7 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
  		expect: { results: [] }
  	}),
  
-@@ -55,61 +64,66 @@
+@@ -55,61 +64,68 @@
  		const offset_tbl = chan_analysis.offset_tbl;
  		const height = chan_analysis.graph.offsetHeight - 2;
  		const step = chan_analysis.col_width;
@@ -44,6 +44,8 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
 -
 -			line.setAttribute('style', 'fill:'+color+'4f'+';stroke:'+color+';stroke-width:0.5');
 +		const entry = scanCache[res.bssid];
++		entry.channels = channels;
++		entry.width = channel_width;
 +		const ns = 'http://www.w3.org/2000/svg';
 +		if (entry.color == null)
 +			entry.color = random.derive_color(res.bssid);
@@ -143,7 +145,7 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
  	},
  
  	create_channel_graph(chan_analysis, freq_tbl, band) {
-@@ -162,7 +176,8 @@
+@@ -162,7 +178,8 @@
  				/* Check if we are transitioning to another 5/6Ghz band range */
  				if ((next_channel - channel) == 4) {
  					for (let j=1; j < 4; j++) {
@@ -153,7 +155,7 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
  						if (j == 2)
  							createGraphHLine(G,curr_offset+step, 0.1, 0);
  						else
-@@ -185,24 +200,21 @@
+@@ -185,24 +202,20 @@
  			}
  		}
  		createGraphHLine(G,curr_offset+step, 0.1, 1);
@@ -173,8 +175,7 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
 +		if (!radio || radio.pending)
 +			return radio?.pending;
 +
-+		if (!radio.graph.col_width)
-+			this.create_channel_graph(radio.graph, radio.channels, radio.band);
++		radio.layout();
 +
 +		cbi_update_table(radio.table, [], E('em', { class: 'spinning' }, _('Starting wireless scan...')));
 -		let q;
@@ -188,7 +189,7 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
  		]).then(L.bind(function([results, local_wifi]) {
  			const table = radio.table;
  			const chan_analysis = radio.graph;
-@@ -211,52 +223,66 @@
+@@ -211,52 +224,66 @@
  
  			const rows = [];
  
@@ -298,7 +299,7 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
  
  			results.sort(function(a, b) {
  				if (a.channel !== b.channel)
-@@ -278,17 +304,11 @@
+@@ -278,17 +305,11 @@
  			for (let res of results) {
  				const qv = res.quality || 0;
  				const qm = res.quality_max || 0;
@@ -317,7 +318,7 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
  				res.channel_width = "20 MHz";
  				if (res.ht_operation != null) {
  					/* Detect 40 MHz operation by looking for the presence of
-@@ -326,8 +346,8 @@
+@@ -326,8 +347,8 @@
  							if (diff == 8) {
  								chan_width = 16;
  								res.channel_width = "160 MHz";
@@ -328,7 +329,7 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
  								chan_width = 8;
  								res.channel_width = "80+80 MHz";
  								center_channels.push(res.vht_operation.center_freq_2);
-@@ -336,7 +356,9 @@
+@@ -336,7 +357,9 @@
  					} else if (res.vht_operation.channel_width == 8080) {
  						res.channel_width = "80+80 MHz";
  						chan_width = 8;
@@ -339,7 +340,7 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
  					} else if (res.vht_operation.channel_width == 160) {
  						res.channel_width = "160 MHz";
  						chan_width = 16;
-@@ -344,6 +366,7 @@
+@@ -344,6 +367,7 @@
  				}
  
  				if (res.he_operation?.channel_width > 20) {
@@ -347,7 +348,7 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
  					center_channels[0] = res.he_operation.center_freq_1;
  					chan_width = res.he_operation.channel_width / 10;
  					switch (res.he_operation.channel_width) {
-@@ -353,17 +376,28 @@
+@@ -353,17 +377,28 @@
  						case 80:
  							res.channel_width = "80 MHz";
  							break;
@@ -379,7 +380,7 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
  				}
  
  				this.add_wifi_to_graph(chan_analysis, res, scanCache, center_channels, chan_width);
-@@ -379,17 +413,19 @@
+@@ -379,17 +414,19 @@
  					E('span', { 'style': s }, '%h'.format(res.mode)),
  					E('span', { 'style': s }, '%h'.format(res.bssid))
  				]);
@@ -406,7 +407,7 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
  	},
  
  	radios: {},
-@@ -415,7 +451,7 @@
+@@ -415,7 +452,7 @@
  				for (let d of data) {
  					ret[d.getName()] = { dev : d };
  
@@ -415,7 +416,7 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
  					.then(L.bind(function(radio, data) {
  						ret[radio.getName()].freq = data;
  					}, this, d)));
-@@ -472,10 +508,11 @@
+@@ -472,10 +509,11 @@
  					graph: csvg,
  					offset_tbl: {},
  					col_width: 0,
@@ -429,7 +430,7 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
  					dev: wifiDevs[ifname].dev,
  					band: band,
  					graph: graph_data,
-@@ -484,18 +521,21 @@
+@@ -484,18 +522,40 @@
  					loadedOnce: false,
  				};
  
@@ -438,6 +439,25 @@ Subject: [PATCH] luci-mod-status: scan each channel tab on demand
 -				tabs.firstElementChild.appendChild(tab)
 -
 -				requestAnimationFrame(L.bind(this.create_channel_graph, this, graph_data, bands[band].channels, band));
++				radio.layout = () => {
++					const width = csvg.offsetWidth;
++					if (width === graph_data.width || (!width && graph_data.col_width))
++						return;
++					if (graph_data.col_width)
++						csvg.replaceChildren(svg.firstElementChild.cloneNode(true));
++					graph_data.width = width;
++					this.create_channel_graph(graph_data, radio.channels, band);
++					for (const entry of Object.values(radio.scanCache)) {
++						delete entry.graph;
++						this.add_wifi_to_graph(graph_data, entry.data, radio.scanCache, entry.channels, entry.width);
++					}
++				};
++				if (typeof ResizeObserver !== 'undefined')
++					new ResizeObserver(() => {
++						if (graph_data.col_width && csvg.offsetWidth)
++							radio.layout();
++					}).observe(csvg);
++
 +				tab.addEventListener('cbi-tab-active', () => {
 +					// Ignore the deferred initial event if the user already switched tabs.
 +					if (tab.dataset.tabActive !== 'true')

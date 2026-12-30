@@ -60,7 +60,7 @@ def record_input_group(groups, name, record):
 
 
 def key(root, builder):
-    # Final defconfig; ignore only hash-only canonical unselected-package noise.
+    # Only cache_config projects audited package-only settings out of final defconfig.
     # Separate zstd writers from old gzip-only workflow revisions.
     digest = hashlib.sha256(json.dumps(['tc-inputs-v12', builder, os.uname().machine,
                                       str(root), EPOCH, INPUTS,

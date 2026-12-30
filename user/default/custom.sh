@@ -5,12 +5,17 @@ export WRT_SSID=MX4200 WRT_WORD=12345678 WRT_IP=192.168.10.1
 python3 /cache-scripts/external_packages.py preflight "$DK_OPENWRT"
 python3 /cache-scripts/homewrk_dts.py "$DK_OPENWRT"
 python3 /cache-scripts/ath11k_backports.py "$DK_OPENWRT"
-# Retire the backport once the native ath11k menu includes the shared options.
-options=/cache-scripts/ath11k-options.patch
-if ! git -C "$DK_OPENWRT" apply --reverse --check --quiet "$options"; then
-    git -C "$DK_OPENWRT" apply "$options"
-fi
-git -C "$DK_OPENWRT" apply /cache-scripts/qca-ppe-shared-lane.patch
+# Skip only complete upstream backports. Unknown or partial contexts must fail.
+for patch_file in /cache-scripts/ath11k-options.patch /cache-scripts/qca-ppe-{shared-lane,mtu}.patch; do
+    if ! git -C "$DK_OPENWRT" apply --reverse --check --quiet "$patch_file"; then
+        if [[ $patch_file == */qca-ppe-shared-lane.patch ]] &&
+           grep -q 'ppe_shared_lane_init' "$DK_OPENWRT/target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_ppe_main.c"; then
+            echo 'Unexpected partial shared lane backport' >&2
+            exit 1
+        fi
+        git -C "$DK_OPENWRT" apply "$patch_file"
+    fi
+done
 # Keep regulatory reads and writes on the same extracted caldata file.
 python3 - "$DK_OPENWRT" <<'PY'
 from pathlib import Path
@@ -45,7 +50,7 @@ fi
 cp -f "$FW4_PATCH" "$FW4_TARGET"
 # End firewall4 patch refresh.
 
-# Apply at package preparation, after the native iwinfo and LuCI patches.
+# Apply at package preparation, after native patches.
 install_patch() {
     local package="$DK_OPENWRT/$1" patch_file="$DK_PROFILE/$2.patch"
     local target="$package/patches/$3.patch"
@@ -55,6 +60,7 @@ install_patch() {
     }
     install -Dm644 "$patch_file" "$target"
 }
+install_patch package/system/rpcd rpcd-scan 998-scan
 install_patch package/network/utils/iwinfo iwinfo-scan 998-scan
 install_patch package/network/utils/iwinfo iwinfo-txpower 999-txpower
 install_patch feeds/luci/modules/luci-mod-status luci-scan 998-scan

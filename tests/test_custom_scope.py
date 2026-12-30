@@ -157,6 +157,9 @@ python3() {
             ppe = root / 'target/linux/qualcommax/files/drivers/net/ethernet/qualcomm/qca_ppe_main.c'
             ppe.parent.mkdir(parents=True)
             ppe.write_bytes((ROOT / 'tests/fixtures/qca-ppe-setup.c').read_bytes())
+            flow = ppe.with_name('qca_ppe_flow_offload.c')
+            flow.write_bytes((ROOT / 'tests/fixtures/qca-ppe-flow.c').read_bytes())
+            (root / 'package/system/rpcd').mkdir(parents=True)
             fw4 = root / 'package/network/config/firewall4'
             (fw4 / 'patches').mkdir(parents=True)
             (fw4 / 'Makefile').write_text('PKG_SOURCE_VERSION:=3722eadc088c3ab81389596ca9796112b436583a\n'
@@ -206,10 +209,15 @@ python3() {
     return 99
 }
 '''
-            result = subprocess.run(['bash', '-euo', 'pipefail', '-c', boundary + CUSTOM.read_text().replace(
-                                        '/cache-scripts/qca-ppe-shared-lane.patch', str(ROOT / 'scripts/qca-ppe-shared-lane.patch')).replace(
-                                        '/cache-scripts/ath11k-options.patch', str(ROOT / 'scripts/ath11k-options.patch'))],
-                                    cwd=root, env=env, text=True, capture_output=True)
+            custom = CUSTOM.read_text().replace(
+                '/cache-scripts/qca-ppe-', str(ROOT / 'scripts/qca-ppe-')).replace(
+                '/cache-scripts/ath11k-options.patch', str(ROOT / 'scripts/ath11k-options.patch'))
+
+            def customize():
+                return subprocess.run(['bash', '-euo', 'pipefail', '-c', boundary + custom],
+                                      cwd=root, env=env, text=True, capture_output=True)
+
+            result = customize()
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue((root / 'tmp/info/.targetinfo-qualcommax').is_file())
             self.assertFalse((root / 'tmp/info/.scan-packageinfo.stamp').exists())
@@ -219,9 +227,13 @@ python3() {
             for package, name in radios.items():
                 installed = root / package / 'patches/999-txpower.patch'
                 self.assertEqual(installed.read_bytes(), (ROOT / f'user/default/{name}-txpower.patch').read_bytes())
-            for package, name in [('package/network/utils/iwinfo', 'iwinfo'), (status, 'luci')]:
+            for package, name in [('package/network/utils/iwinfo', 'iwinfo'),
+                                  ('package/system/rpcd', 'rpcd'), (status, 'luci')]:
                 installed = root / package / 'patches/998-scan.patch'
                 self.assertEqual(installed.read_bytes(), (ROOT / f'user/default/{name}-scan.patch').read_bytes())
+            self.assertIn('data->pppoe_valid && push ? PPPOE_SES_HLEN : 0', flow.read_text())
+            self.assertIn('min_t(u32, eg_mtu, tuple->mtu)', flow.read_text())
+            self.assertIn('min_t(u32, eg_mtu, ul->mtu);', flow.read_text())
             legacy, shared = ath.read_text().split('menu "Common Atheros wireless driver options"')
             self.assertIn('config PACKAGE_ATH_DFS', legacy)
             self.assertIn('config PACKAGE_ATH_DYNACK', legacy)
@@ -246,6 +258,14 @@ python3() {
                              (ROOT / 'tests/fixtures/tempinfo.sh').read_bytes())
             self.assertEqual(mirrors.read_bytes(), mirror_bytes)
             self.assertFalse((root / 'feeds/packages/libs/gnutls/Makefile').exists())
+
+            # A call without its helper can still match both forward hunks.
+            partial = setup[:setup.index('/* The PHY')] + setup[setup.index('static int qca_ppe_setup('):]
+            ppe.write_text(partial)
+            result = customize()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('partial shared lane backport', result.stderr)
+            self.assertEqual(ppe.read_text(), partial)
 
 
 if __name__ == '__main__':

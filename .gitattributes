@@ -1,5 +1,6 @@
 *.txt text eol=lf
 user/default/firewall4-fullcone.patch whitespace=-blank-at-eol,-space-before-tab
+user/default/rpcd-scan.patch whitespace=-blank-at-eol,-space-before-tab
 user/default/iwinfo-scan.patch whitespace=-blank-at-eol,-space-before-tab
 user/default/luci-scan.patch whitespace=-blank-at-eol,-space-before-tab
 user/default/iwinfo-txpower.patch whitespace=-blank-at-eol,-space-before-tab
@@ -9,4 +10,5 @@ user/default/luci-txpower.patch whitespace=-blank-at-eol,-space-before-tab
 # Preserve exact upstream patch bytes, including whitespace in diff context.
 scripts/ath11k-patches/*.patch text eol=lf whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
 scripts/ath11k-options.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
+scripts/qca-ppe-mtu.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
 scripts/qca-ppe-shared-lane.patch text eol=lf whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab

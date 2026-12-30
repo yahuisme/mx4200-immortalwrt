@@ -46,7 +46,12 @@ def fingerprint_bytes(raw):
             return raw
         if not unset or not unset[1].startswith('CONFIG_PACKAGE_') or unset[1] == 'CONFIG_PACKAGE_':
             kept.append(line)
-    return ''.join(line for line in kept if boost_defined or line not in boost_unset).encode('utf-8')
+    # Only mac80211/ath.mk consumes this generated menu. Preserve nonstandard
+    # values and additional options; the actual package build reads raw .config.
+    projected = ''.join(line for line in kept if boost_defined or line not in boost_unset)
+    return re.sub(r'\n#\n# Common Atheros wireless driver options\n#\n'
+                  r'(?:CONFIG_ATH_USER_REGD=y|# CONFIG_ATH_USER_REGD is not set)\n'
+                  r'# end of Common Atheros wireless driver options\n\n', '', projected).encode('utf-8')
 
 
 def policy_bytes():
