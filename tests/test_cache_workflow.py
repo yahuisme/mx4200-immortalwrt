@@ -370,7 +370,9 @@ class WorkflowTests(unittest.TestCase):
                 archive.mkdir()
                 with tarfile.open(archive / 'dl.tar.gz', 'w:gz') as tf:
                     tf.add(dl, arcname='.')
-                extract = render(step('Build container image and extract rolling caches')['run'], {
+                (base / 'builder.status').write_text('0\n')
+                (base / 'builder.log').touch()
+                extract = render(step('dl_restore')['run'], {
                     'steps.dl.outputs.cache-matched-key': 'dl-v1-mx4200-arm64.previous',
                     'steps.dl.outcome': 'success'})
                 result = subprocess.run(['bash', '-eo', 'pipefail', '-c', 'docker() { :; };\n' + extract], cwd=base,

@@ -31,6 +31,18 @@ jobs:
     - name: Load cache prefixes
       run: python3 scripts/build_profile.py >> "$GITHUB_ENV"
 
+    - name: Start container build
+      run: |
+        # Only docker/ is in the context. Hold the lock across step shells until status is written.
+        exec 9>"$RUNNER_TEMP/builder.lock"
+        flock 9
+        : > "$RUNNER_TEMP/builder.status"
+        (
+          status=0
+          docker build --platform linux/arm64 -t "$BUILDER_IMAGE" docker || status=$?
+          echo "$status" > "$RUNNER_TEMP/builder.status"
+        ) </dev/null > "$RUNNER_TEMP/builder.log" 2>&1 &
+
     # Rolling caches contain no staging or build stamps.
     - name: Restore compiler cache
       id: gh
@@ -42,18 +54,18 @@ jobs:
       continue-on-error: true
       uses: actions/cache/restore@v6
       with: {path: dlarchive, key: '${{ env.MX_DL_PREFIX }}${{ github.run_id }}.${{ github.run_attempt }}', restore-keys: '${{ env.MX_DL_PREFIX }}'}
-    - name: Build container image and extract rolling caches
+    - name: Extract rolling caches and check builder
       id: dl_restore
       run: |
-        # The Docker context contains neither cache. Join all workers before mounting either tree.
-        docker build --platform linux/arm64 -t "$BUILDER_IMAGE" docker &
-        image_pid=$!
         python3 scripts/cache_recovery.py restore ccache compiler ccarchive unused --restored '${{ steps.gh.outputs.cache-matched-key }}' --outcome '${{ steps.gh.outcome }}' &
         cc_pid=$!
         status=0
         python3 scripts/cache_recovery.py restore dl dlcache dlarchive unused --restored '${{ steps.dl.outputs.cache-matched-key }}' --outcome '${{ steps.dl.outcome }}' >> "$GITHUB_OUTPUT" || status=$?
         wait "$cc_pid" || status=$?
-        wait "$image_pid" || status=$?
+        flock -w 600 "$RUNNER_TEMP/builder.lock" true || status=1
+        cat "$RUNNER_TEMP/builder.log"
+        read -r image_status < "$RUNNER_TEMP/builder.status" || { echo '::error::Builder did not finish'; exit 1; }
+        if [ "$image_status" != 0 ]; then exit "$image_status"; fi
         exit "$status"
     - name: Prepare build environment
       id: environment

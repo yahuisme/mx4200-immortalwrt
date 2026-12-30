@@ -227,7 +227,7 @@ else: sys.exit(99)
         by_id = {s['id']: s for s in steps if 'id' in s}
         for tier in ('gh', 'dl', 'tc', 'tb'):
             self.assertTrue(by_id[tier].get('continue-on-error'), tier)
-        for name in ('Build container image and extract rolling caches', 'Extract toolchain cache', 'Extract compiler bootstrap'):
+        for name in ('Extract rolling caches and check builder', 'Extract toolchain cache', 'Extract compiler bootstrap'):
             step = next(s for s in steps if s['name'] == name)
             self.assertIn('cache_recovery.py restore', step['run'])
         self.assertIn('steps.tc_restore.outputs.hit', by_id['tb_inputs']['if'])
@@ -239,15 +239,19 @@ else: sys.exit(99)
         self.assertIn('steps.tb_repair.outputs.save', by_id['tb_budget']['if'])
 
     def test_rolling_extraction_joins_both_workers_and_only_exports_download(self):
-        from test_cache_workflow import render, step
+        from test_cache_workflow import STEPS, render, step
+        start = step('Start container build')
+        self.assertLess(STEPS.index(start), STEPS.index(step('gh')))
+        self.assertLess(STEPS.index(step('dl')), STEPS.index(step('dl_restore')))
         block = render(step('dl_restore')['run'], {})
-        self.assertIn('docker build', block)
-        # Docker and both extractors must overlap. No wall-clock assumptions.
+        # Separate Actions shells. The builder cannot finish before both restores start.
         stub = """
         docker() {
             [ "$*" = 'build --platform linux/arm64 -t mx4200-builder:local docker' ] || return 99
             read -r < builder
             touch image
+            echo build-log
+            if [ "$FAIL" = lost ]; then exit 23; fi
             [ "$FAIL" != image ] || return 17
         }
         python3() {
@@ -258,17 +262,20 @@ else: sys.exit(99)
             [ "$FAIL" != "$3" ] || return 17
         }
         """
-        for fail in ('', 'ccache', 'dl', 'image'):
+        for fail in ('', 'ccache', 'dl', 'image', 'lost'):
             with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 os.mkfifo(base / 'sync')
                 os.mkfifo(base / 'builder')
                 output = base / 'output'
-                result = subprocess.run(['bash', '-e', '-c', stub + block], cwd=base,
-                                        env=dict(os.environ, FAIL=fail, GITHUB_OUTPUT=str(output),
-                                                 BUILDER_IMAGE='mx4200-builder:local'),
+                env = dict(os.environ, FAIL=fail, GITHUB_OUTPUT=str(output), RUNNER_TEMP=tmp,
+                           BUILDER_IMAGE='mx4200-builder:local')
+                subprocess.run(['bash', '-e', '-c', stub + start['run']], cwd=base, env=env,
+                               capture_output=True, text=True, timeout=5, check=True)
+                result = subprocess.run(['bash', '-e', '-c', stub + block], cwd=base, env=env,
                                         capture_output=True, text=True, timeout=5)
-                self.assertEqual(result.returncode, 17 if fail else 0, result.stderr)
+                self.assertEqual(result.returncode, 1 if fail == 'lost' else 17 if fail else 0, result.stderr)
+                self.assertIn('build-log', result.stdout)
                 self.assertTrue(all((base / kind).exists() for kind in ('ccache', 'dl', 'image')))
                 if not fail:
                     self.assertEqual(output.read_text(), 'matched-key=dl\n')
@@ -277,7 +284,7 @@ else: sys.exit(99)
         import yaml
         from test_cache_workflow import render, render_env
         steps = yaml.safe_load((REPO / '.github/workflows/MX4200.yml').read_text())['jobs']['build']['steps']
-        for kind, name in (('dl', 'Build container image and extract rolling caches'),
+        for kind, name in (('dl', 'Extract rolling caches and check builder'),
                            ('toolchain', 'Extract toolchain cache'), ('bootstrap', 'Extract compiler bootstrap')):
             with self.subTest(kind=kind):
                 destination = {'ccache': 'compiler', 'dl': 'dlcache', 'toolchain': 'source', 'bootstrap': 'source'}[kind]
@@ -289,6 +296,8 @@ else: sys.exit(99)
                 archive.mkdir(exist_ok=True)
                 (self.base / (kind + '.tar.gz')).replace(archive / (kind + '.tar.gz'))
                 if kind == 'dl':
+                    (self.base / 'builder.status').write_text('0\n')
+                    (self.base / 'builder.log').touch()
                     (self.base / 'ccarchive').mkdir()
                     self.truncated('ccache').replace(self.base / 'ccarchive/ccache.tar.gz')
                 (archive / 'key').write_text('matched\n')
@@ -303,7 +312,7 @@ else: sys.exit(99)
                 block = block.replace('/' + cachedir, str(archive))
                 # Only relocate container/checkout paths; execute the real CLI/tar.
                 prefix = 'docker() { :; }; docker_exec() { shift; "$@"; };\n'
-                env = dict(os.environ, **render_env(item, values), DK_OPENWRT=str(root),
+                env = dict(os.environ, **render_env(item, values), RUNNER_TEMP=str(self.base), DK_OPENWRT=str(root),
                            DK_PROFILE='/bld/user/default', GITHUB_OUTPUT=str(output))
                 result = subprocess.run(['bash', '-e', '-c', prefix + block], cwd=self.base,
                                         env=env, text=True, capture_output=True)
