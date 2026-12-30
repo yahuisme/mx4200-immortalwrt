@@ -38,7 +38,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath '.\filename'
 
 Compare each `Hash` with the SHA-256 digest for the same file under **Assets** on the release page. Letter case does not matter. Stop if a digest differs or you cannot verify it.
 
-**First installation and recovery erase your settings.** Save any settings you need first. Keep power and Ethernet connected throughout flashing. Never force an image that fails validation.
+**First installation and reflashing during USB recovery erase your settings.** Save any settings you need first. Keep power and Ethernet connected throughout flashing. Never force an image that fails validation.
 
 Get the tools for your route and save this guide offline. Before installation, unplug the WAN cable and turn off Wi-Fi on the PC. Connect the PC directly to a LAN port and set it to obtain its IP address and DNS automatically. Only TFTP requires a temporary static IP address.
 
@@ -63,11 +63,13 @@ Get the tools for your route and save this guide offline. Before installation, u
 
 ### Dual-partition recovery
 
-**Never cut power while flashing.** If the other partition has working firmware, use the power switch on the bottom of the router. Leave the power cord plugged in.
+**Never cut power if flashing is in progress or you cannot confirm it has stopped.** Only use this on an MX4200 or MX4300 with working firmware on the other partition. Use the power switch on the bottom. Leave the power cord plugged in.
 
 1. Switch the router off.
 2. Switch it on for about 3 seconds, then off. Do this **3 times in total**.
 3. Wait 5 seconds, then switch it on a fourth time. Leave it on and wait for it to boot from the other partition.
+
+Switching partitions does not reflash firmware. Renew the PC’s IP address and sign in to the system that actually booted. If unsure of its address, check the Ethernet adapter’s default gateway.
 
 ## 3. Install on HomeWRK
 
@@ -263,7 +265,7 @@ To switch to USB:
 
 ## 4. Sign in and upgrade
 
-After installation, recovery or an upgrade without settings, renew the PC's IP address. Sign in at `192.168.10.1` as `root` with a blank password. Check the model and version. Set the administrator and Wi-Fi passwords before reconnecting WAN.
+After installation, USB recovery with reflashing or an upgrade without settings, renew the PC's IP address. Sign in at `192.168.10.1` as `root` with a blank password. Check the model and version. Set the administrator and Wi-Fi passwords before reconnecting WAN.
 
 ### Routine upgrades
 
