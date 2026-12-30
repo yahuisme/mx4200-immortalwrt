@@ -22,7 +22,7 @@ from scripts import official_initramfs as official
 
 record = json.loads(Path('fixture-official.json').read_text())
 base = record['url'].removesuffix(record['source_name'])
-pages = {official.RELEASES: f'<a href="25.12.1/">older</a><a href="{record["version"]}/">latest</a>'.encode(),
+pages = {official.VERSIONS: json.dumps({'stable_version': record['version']}).encode(),
          base + 'profiles.json': json.dumps(dict(target=record['target'], version_number=record['version'],
              profiles={'linksys_homewrk': {'images': [dict(type='kernel', filesystem='initramfs',
                  name=record['source_name'], size=record['size'], sha256=record['sha256'])]}})).encode(),
@@ -185,7 +185,7 @@ docker_exec() { shift; "$@"; }
                     self.assertFalse((out/INITRAMFS).exists())
                     source_dir = record['url'].removesuffix(record['source_name'])
                     self.assertEqual((base/'official-download-calls').read_text().splitlines(),
-                                     ['https://downloads.immortalwrt.org/releases/', source_dir + 'profiles.json',
+                                     ['https://downloads.immortalwrt.org/.versions.json', source_dir + 'profiles.json',
                                       source_dir + 'sha256sums', record['url']])
                     notes=(base/'firmware/mx4200/release-notes.md').read_text()
                     self.assertIn('- 首次安装：原厂后台刷 `factory.bin`，再用 LuCI 刷 `sysupgrade.bin`，第二步默认写入另一槽。', notes.splitlines())

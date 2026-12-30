@@ -258,7 +258,7 @@ export -f make docker_exec docker sudo python3 git official_download
                 url = str(record['url'])
                 source_dir = url.removesuffix(str(record['source_name']))
                 self.assertEqual((base/'official-download-calls').read_text().splitlines(),
-                                 ['https://downloads.immortalwrt.org/releases/', source_dir + 'profiles.json',
+                                 ['https://downloads.immortalwrt.org/.versions.json', source_dir + 'profiles.json',
                                   source_dir + 'sha256sums', url])
             outcomes['job'] = 'cancelled' if cancelled else 'success' if successful else 'failure'
             return outcomes, executed, json.loads(state.read_text()), '\n'.join(logs) + '\n' + calls

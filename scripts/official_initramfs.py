@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import stat
 import tempfile
-from html.parser import HTMLParser
 import re
 import time
 import http.client
@@ -15,25 +14,15 @@ import urllib.error
 from typing import Callable, TypeVar
 import urllib.request
 
-RELEASES = 'https://downloads.immortalwrt.org/releases/'
+DOWNLOADS = 'https://downloads.immortalwrt.org/'
+VERSIONS = DOWNLOADS + '.versions.json'
+RELEASES = DOWNLOADS + 'releases/'
 TARGET = 'qualcommax/ipq807x'
 NAME = 'immortalwrt-qualcommax-ipq807x-linksys_homewrk-initramfs-uImage.itb'
 GROUP = 'mx4300-homewrk'
 VERSION = r'[0-9]+\.[0-9]+\.[0-9]+'
 SHA256 = r'[0-9a-f]{64}'
 MAX_IMAGE_SIZE = 128 * 1024 * 1024
-
-
-class ReleaseIndex(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.versions = set()
-
-    def handle_starttag(self, tag, attrs):
-        if tag == 'a':
-            for key, value in attrs:
-                if key == 'href' and value and re.fullmatch(VERSION + '/', value):
-                    self.versions.add(value[:-1])
 
 
 Result = TypeVar('Result')
@@ -56,14 +45,14 @@ def _metadata(url):
     def fetch():
         with urllib.request.urlopen(url, timeout=30) as response:
             # The metadata request has no Range header. A complete 206 body
-            # can still omit newer entries from the release index.
+            # is not the complete official metadata document.
             if isinstance(response, http.client.HTTPResponse) and response.status != 200:
                 raise ValueError(f'Expected complete HTTP 200 metadata, got {response.status}: {url}')
             data = response.read(8 * 1024 * 1024 + 1)
             if len(data) > 8 * 1024 * 1024:
                 raise ValueError('Official metadata exceeds size limit')
             # HTTPResponse.read(n) can return at EOF with bytes still owed.
-            # Never choose a stable version from a partially read index.
+            # Reject partial reads even if the received prefix parses.
             if isinstance(response, http.client.HTTPResponse) and response.length:
                 raise http.client.IncompleteRead(data, response.length)
         return data.decode('utf-8')
@@ -72,11 +61,12 @@ def _metadata(url):
 
 def resolve():
     """Resolve once per build; fail if the latest release lacks this exact image."""
-    index = ReleaseIndex()
-    index.feed(_metadata(RELEASES))
-    if not index.versions:
-        raise ValueError('No strict stable release directories found')
-    version = max(index.versions, key=lambda text: tuple(map(int, text.split('.'))))
+    # New release directories appear while targets are still being populated.
+    # Use only the published stable channel, never a staged or older release.
+    index = json.loads(_metadata(VERSIONS))
+    version = index.get('stable_version') if isinstance(index, dict) else None
+    if not isinstance(version, str) or not re.fullmatch(VERSION, version):
+        raise ValueError('Invalid official stable version')
     base = f'{RELEASES}{version}/targets/{TARGET}/'
     profiles = json.loads(_metadata(base + 'profiles.json'))
     if profiles.get('target') != TARGET or profiles.get('version_number') != version:

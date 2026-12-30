@@ -36,14 +36,9 @@ def metadata(version='27.02.10'):
     return record, profile
 
 
-def pages_for(record, profile, index=None, sums=None):
+def pages_for(record, profile, sums=None):
     base = record['url'].removesuffix(record['source_name'])
-    return {official.RELEASES: (index or (
-                '<a href="25.12.2/">old</a><a href="26.01.0/">future</a>'
-                '<a href="27.02.9/">nine</a><a href="27.02.10/">ten</a>'
-                '<a href="99.01.0-rc1/">rc</a><a href="99.99-SNAPSHOT/">snapshot</a>'
-                '<a href="99.99.0">file</a><a href="/99.99.0/">absolute</a>'
-                '<a href="https://evil/99.99.0/">external</a>')).encode(),
+    return {official.VERSIONS: json.dumps({'stable_version': record['version']}).encode(),
             base + 'profiles.json': json.dumps(profile).encode(),
             base + 'sha256sums': (sums if sums is not None else
                                   f"{record['sha256']} *{record['source_name']}\n").encode()}
@@ -54,27 +49,32 @@ class ResolveTests(unittest.TestCase):
         with patch('urllib.request.urlopen', side_effect=lambda url, **kw: io.BytesIO(pages[url])):
             return official.resolve()
 
+    def test_unpublished_directory_does_not_override_stable(self):
+        record, profile = metadata('25.12.2')
+        pages = pages_for(record, profile)
+        pages[official.RELEASES] = b'<a href="25.12.2/">old</a><a href="25.12.3/">staging</a>'
+        pages['https://downloads.immortalwrt.org/.versions.json'] = json.dumps({
+            'stable_version': '25.12.2', 'upcoming_version': '25.12.3',
+            'versions_list': ['25.12.2', '25.12.1'],
+        }).encode()
+        self.assertEqual(self.resolve_pages(pages), record)
+
     def test_latest_numeric_stable_future_years_not_pinned(self):
         record, profile = metadata()
         self.assertEqual(self.resolve_pages(pages_for(record, profile)), record)
 
     def test_next_major_with_zero_padded_month_is_valid(self):
         record, profile = metadata('26.01.0')
-        self.assertEqual(self.resolve_pages(pages_for(record, profile,
-                         index='<a href="25.12.2/">old</a><a href="26.01.0/">new</a>')), record)
+        self.assertEqual(self.resolve_pages(pages_for(record, profile)), record)
 
     def test_truncated_release_index_is_retried_before_version_selection(self):
         record, profile = metadata()
-        pages = pages_for(record, profile, index='<a href="25.12.2/">old</a>'
-                          '<a href="27.02.10/">new</a>')
-        older, older_profile = metadata('25.12.2')
-        pages.update({url: data for url, data in pages_for(older, older_profile).items()
-                      if url != official.RELEASES})  # The old release is valid too.
-        body = pages[official.RELEASES]
+        pages = pages_for(record, profile)
+        body = pages[official.VERSIONS]
         requested = []
 
         truncated = (f'HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n'.encode()
-                     + body[:body.index(b'<a href="27')])
+                     + body[:-1])
 
         def fetch(url, **kwargs):
             requested.append(url)
@@ -88,23 +88,25 @@ class ResolveTests(unittest.TestCase):
 
         with patch('urllib.request.urlopen', side_effect=fetch), patch('time.sleep'):
             self.assertEqual(official.resolve(), record)
-        self.assertEqual(requested[:2], [official.RELEASES] * 2)
+        self.assertEqual(requested[:2], [official.VERSIONS] * 2)
 
-    def test_no_stable_directory(self):
-        with self.assertRaisesRegex(ValueError, 'stable'):
-            self.resolve_pages({official.RELEASES: b'<a href="27.02-SNAPSHOT/">snapshot</a>'
-                                b'<a href="27.02.0-rc1/">rc</a>'})
+    def test_invalid_stable_channel_never_uses_other_versions(self):
+        for version in (None, 123, '', '27.02-SNAPSHOT', '27.02.0-rc1', '../27.02.0', '27.02.0/'):
+            index = {'stable_version': version, 'oldstable_version': '25.12.2',
+                     'versions_list': ['25.12.2']}
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, 'stable'):
+                self.resolve_pages({official.VERSIONS: json.dumps(index).encode()})
 
     def test_partial_http_index_cannot_select_an_older_stable(self):
         older, profile = metadata('25.12.2')
-        prefix = b'<a href="25.12.2/">old</a>'
-        full = prefix + b'<a href="27.02.10/">new</a>'
         pages = pages_for(older, profile)
+        prefix = pages[official.VERSIONS]
+        full = prefix + b'\n'
         wire = (f'HTTP/1.1 206 Partial Content\r\nContent-Length: {len(prefix)}\r\n'
                 f'Content-Range: bytes 0-{len(prefix) - 1}/{len(full)}\r\n\r\n'.encode() + prefix)
 
         def fetch(url, **kwargs):
-            if url != official.RELEASES:
+            if url != official.VERSIONS:
                 return io.BytesIO(pages[url])
             connection = Mock()
             connection.makefile.return_value = io.BytesIO(wire)
@@ -115,19 +117,19 @@ class ResolveTests(unittest.TestCase):
         with patch('urllib.request.urlopen', side_effect=fetch) as request:
             with self.assertRaisesRegex(ValueError, 'Expected complete HTTP 200 metadata.*206'):
                 official.resolve()
-        self.assertEqual([call.args[0] for call in request.call_args_list], [official.RELEASES])
+        self.assertEqual([call.args[0] for call in request.call_args_list], [official.VERSIONS])
 
     def test_latest_missing_target_never_falls_back(self):
         requested = []
         def fetch(url, **kwargs):
             requested.append(url)
-            if url == official.RELEASES:
-                return io.BytesIO(b'<a href="25.12.2/">old</a><a href="27.02.10/">new</a>')
+            if url == official.VERSIONS:
+                return io.BytesIO(b'{"stable_version":"27.02.10","oldstable_version":"25.12.2"}')
             raise urllib.error.HTTPError(url, 404, 'missing', Message(), None)
         with patch('urllib.request.urlopen', side_effect=fetch), patch('time.sleep'):
             with self.assertRaises(urllib.error.HTTPError):
                 official.resolve()
-        self.assertEqual(requested, [official.RELEASES,
+        self.assertEqual(requested, [official.VERSIONS,
                          official.RELEASES + '27.02.10/targets/qualcommax/ipq807x/profiles.json'])
 
     def test_profiles_identity_and_image_metadata_rejected(self):
@@ -411,17 +413,17 @@ class RetryTests(unittest.TestCase):
     def test_metadata_transient_failures_bounded_and_404_not_retried(self):
         with patch('urllib.request.urlopen', side_effect=[urllib.error.URLError('offline'),
                    io.BytesIO(b'ok')]) as request, patch('time.sleep'):
-            self.assertEqual(official._metadata(official.RELEASES), 'ok')
+            self.assertEqual(official._metadata(official.VERSIONS), 'ok')
             self.assertEqual(request.call_count, 2)
         with patch('urllib.request.urlopen', side_effect=urllib.error.URLError('offline')) as request, \
                 patch('time.sleep'):
             with self.assertRaises(urllib.error.URLError):
-                official._metadata(official.RELEASES)
+                official._metadata(official.VERSIONS)
             self.assertEqual(request.call_count, 3)
-        error = urllib.error.HTTPError(official.RELEASES, 404, 'missing', Message(), None)
+        error = urllib.error.HTTPError(official.VERSIONS, 404, 'missing', Message(), None)
         with patch('urllib.request.urlopen', side_effect=error) as request, patch('time.sleep'):
             with self.assertRaises(urllib.error.HTTPError):
-                official._metadata(official.RELEASES)
+                official._metadata(official.VERSIONS)
             self.assertEqual(request.call_count, 1)
 
 
