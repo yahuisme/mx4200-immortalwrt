@@ -89,14 +89,11 @@ def inventory(root, extra=()):
         base = root / name
         if base.is_symlink() or not base.is_dir():
             raise ValueError('missing/linked input directory: ' + name)
-        paths.update(Path(path) for path, _ in cache_config.tree_entries(base))
+        walk = cache_config.script_entries if name == 'scripts' else cache_config.tree_entries
+        paths.update(Path(path) for path, _ in walk(base))
     records = []
     for p in sorted(paths):
         rel = p.relative_to(root).as_posix()
-        if rel.startswith('scripts/config/') and subprocess.run(
-                ['git', 'check-ignore', '-q', '--', rel], cwd=root,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
-            continue
         # Fixed inputs may also have linked ancestors.
         if any(q.is_symlink() for q in (p, *p.parents) if q != root and root in q.parents):
             raise ValueError('linked input: ' + rel)

@@ -30,13 +30,15 @@ class ToolchainArchiveTests(unittest.TestCase):
                                '--restored', 'matched', '--outcome', 'success'],
                               text=True, capture_output=True)
 
-    def archive_entries(self, extra=(), roots=None):
+    def archive_entries(self, extra=(), roots=None, empty=None):
         with tarfile.open(self.archive / 'toolchain.tar.gz', 'w:gz') as tf:
             for name in ('build_dir/host', 'staging_dir/host', *(roots if roots is not None else (
                     'build_dir/toolchain-test', 'staging_dir/toolchain-test'))):
                 item = tarfile.TarInfo(name)
                 item.type = tarfile.DIRTYPE
                 tf.addfile(item)
+                if name != empty:
+                    tf.addfile(self.member(name + '/fixture'), io.BytesIO(b'x'))
             item = tarfile.TarInfo('staging_dir/host/bin/ccache')
             item.mode = 0o755
             item.size = 2
@@ -78,6 +80,22 @@ class ToolchainArchiveTests(unittest.TestCase):
                 self.assertIn('incomplete toolchain artifact set', result.stderr)
                 self.assertEqual(list(self.root.iterdir()), [])
                 self.assertEqual(list(self.archive.iterdir()), [])
+
+    def test_empty_toolchain_roots_cannot_seed_or_restore_an_exact_hit(self):
+        for empty in ('build_dir/host', 'build_dir/toolchain-test', 'staging_dir/toolchain-test'):
+            with self.subTest(empty=empty):
+                self.archive_entries(empty=empty)
+                result = self.cli()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('state=rejected', result.stdout)
+                self.assertIn('empty toolchain artifact', result.stderr)
+                self.assertFalse(list(self.root.iterdir()))
+                self.archive_entries()
+                self.assertIn('hit=true', self.cli().stdout)
+                (self.root / empty / 'fixture').unlink()
+                with self.assertRaisesRegex(ValueError, 'empty toolchain artifact'):
+                    cache.pack(self.root, self.archive, 'toolchain', 'matched')
+                self.assertFalse(list(self.archive.iterdir()))
 
     def test_matching_multiple_generations_pack_and_restore(self):
         roots = tuple(f'{base}/toolchain-{generation}' for base in ('build_dir', 'staging_dir')
@@ -296,6 +314,8 @@ class ToolchainArchiveTests(unittest.TestCase):
         for parent in ('build_dir', 'staging_dir'):
             (root / parent / 'host').mkdir(parents=True)
             (root / parent / 'toolchain-test').mkdir()
+            (root / parent / 'toolchain-test/fixture').touch()
+        (root / 'build_dir/host/fixture').touch()
         tools = root / 'staging_dir/host/bin'
         tools.mkdir()
         (tools / 'ccache').write_bytes(b'fixture')

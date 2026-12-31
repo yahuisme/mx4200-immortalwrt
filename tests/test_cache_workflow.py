@@ -184,6 +184,34 @@ class WorkflowTests(unittest.TestCase):
                 else:
                     self.assertEqual(output.read_text(), 'save=true\n')
 
+    def test_cold_toolchain_overlaps_compiler_and_joins_before_admission(self):
+        stub = r"""
+        exec 3<>started 4<>ready
+        sudo() { printf 'save=false\n'; }
+        docker_exec() {
+            case "$4" in
+                ccache) printf 'start\n' >&3; read -rt 2 <&4 || return 81 ;;
+                toolchain) read -rt 2 <&3 || return 82; printf 'ready\n' >&4 ;;
+                *) return 83 ;;
+            esac
+            touch "$4.finished"
+            [ "$FAIL" != "$4" ] || return 17
+        }
+        """
+        values = {'steps.tc_restore.outputs.hit': 'false', 'steps.tc_repair.outputs.save': 'true'}
+        for fail in ('', 'ccache', 'toolchain'):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp:
+                for name in ('started', 'ready'):
+                    os.mkfifo(Path(tmp) / name)
+                output = Path(tmp) / 'output'
+                result = subprocess.run(['bash', '-e', '-c', stub + render(step('dl_changed')['run'], values)],
+                                        cwd=tmp, env=dict(os.environ, FAIL=fail, GITHUB_OUTPUT=str(output)),
+                                        timeout=6, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 17 if fail else 0, result.stderr)
+                for name in ('ccache', 'toolchain'):
+                    self.assertTrue((Path(tmp) / (name + '.finished')).is_file())
+                self.assertEqual(output.exists(), not fail)
+
     def test_download_gates_and_pack(self):
         snapshot = step('Prepare build environment')
         check = step('Pack compiler cache and check downloads')
@@ -222,10 +250,12 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn('cache.py ccache /compiler', result.stdout)
 
     def test_only_clean_toolchain_rejections_are_optional(self):
-        block = render(step('Prepare build caches')['run'], {
+        block = render(step('dl_changed')['run'], {
             'steps.tc_restore.outputs.hit': 'false', 'steps.tc_repair.outputs.save': 'true'})
-        block = block.split('python3 scripts/cache_helper.py admit', 1)[0]
-        stub = 'docker_exec() { return "$RC"; }; sudo() { if [ "$1" = rm ]; then "$@"; fi; };\n'
+        stub = '''
+        docker_exec() { if [ "$4" = toolchain ]; then return "$RC"; fi; }
+        sudo() { if [ "$1" = rm ]; then "$@"; else echo save=false; fi; }
+        '''
         for code in (42, 125):
             with self.subTest(code=code), tempfile.TemporaryDirectory() as tmp:
                 out = Path(tmp) / 'tcarchive'
@@ -233,7 +263,7 @@ class WorkflowTests(unittest.TestCase):
                 for name in ('toolchain.tar.zst', 'toolchain.tar.gz', 'key'):
                     (out / name).write_bytes(b'stale')
                 proc = subprocess.run(['bash', '-e', '-c', stub + block], cwd=tmp,
-                                      env=dict(os.environ, RC=str(code)), text=True, capture_output=True)
+                                      env=dict(os.environ, RC=str(code), GITHUB_OUTPUT=os.devnull), text=True, capture_output=True)
                 self.assertEqual(proc.returncode, 0 if code == 42 else code, proc.stderr)
                 if code == 42:
                     self.assertIn('::warning::', proc.stdout)

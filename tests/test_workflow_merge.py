@@ -30,7 +30,7 @@ install() { record install; command cat > "$RUNNER_TEMP/docker_exec"; }
 CACHE_STUB = r'''
 record() { printf '%s\n' "$1" >> "$LOG"; [ "$FAIL" != "$1" ]; }
 docker_exec() { record "$4"; }
-sudo() { [ "$1" = chown ] || return 1; record chown; }
+sudo() { if [ "$1" = python3 ]; then echo save=false; else [ "$1" = chown ] && record chown; fi; }
 python3() {
     record admit || return 1
     [ "$#" = 5 ] && [ "$1" = scripts/cache_helper.py ] && [ "$2" = admit ] &&
@@ -117,20 +117,28 @@ class WorkflowMergeTests(unittest.TestCase):
 
     def test_complete_cache_success_denial_and_early_failures(self):
         for warm in (False, True):
-            expected = ([] if warm else ['toolchain']) + ['chown', 'admit']
+            expected = ['ccache'] + ([] if warm else ['toolchain']) + ['chown', 'admit']
             for fail, admit in [('', 'true'), ('', 'false')] + [(p, 'true') for p in expected]:
                 with self.subTest(warm=warm, fail=fail, admit=admit), tempfile.TemporaryDirectory() as tmp:
                     base = Path(tmp)
                     values = {'steps.tc_repair.outputs.save': 'true', 'steps.tc_restore.outputs.hit': str(warm).lower(),
                               'steps.inputs.outputs.key': 'tc-v1-mx4200-arm64-new',
                               'steps.gh.outputs.cache-primary-key': 'cc-v1-mx4200-arm64.new'}
-                    result = subprocess.run(['bash', '-eo', 'pipefail', '-c', CACHE_STUB + render(step('cc_budget')['run'], values)],
+                    block = render(step('dl_changed')['run'], values) + render(step('cc_budget')['run'], values)
+                    result = subprocess.run(['bash', '-eo', 'pipefail', '-c', CACHE_STUB + block],
                                             cwd=base, env=dict(os.environ, FAIL=fail, ADMIT=admit,
                                             DK_OPENWRT='/build', LOG=str(base/'calls'), GITHUB_OUTPUT=str(base/'output')),
                                             text=True, capture_output=True)
                     self.assertEqual(result.returncode == 0, not fail, result.stderr)
-                    self.assertEqual((base/'calls').read_text().splitlines(), expected if not fail else expected[:expected.index(fail)+1])
-                    self.assertEqual((base/'output').exists(), not fail)
+                    calls = (base/'calls').read_text().splitlines()
+                    packers = expected[:-2]
+                    self.assertCountEqual(calls[:len(packers)], packers)
+                    tail = [] if fail in packers else ['chown'] if fail == 'chown' else ['chown', 'admit']
+                    self.assertEqual(calls[len(packers):], tail)
+                    output = base / 'output'
+                    proof = 'save=false\n' if fail not in packers else ''
                     if not fail:
-                        proof = 'before-ids=[7]\n' if admit == 'true' else ''
-                        self.assertEqual((base/'output').read_text(), proof + f'save={admit}\n')
+                        if admit == 'true':
+                            proof += 'before-ids=[7]\n'
+                        proof += f'save={admit}\n'
+                    self.assertEqual(output.read_text() if output.exists() else '', proof)

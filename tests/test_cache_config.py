@@ -45,6 +45,26 @@ class FinalConfigTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             return (self.tc.key(self.root, 'builder'), self.tb.key(self.root, 'builder', 'tc'))
 
+    def test_git_ignore_batch_distinguishes_generated_source_and_fatal_errors(self):
+        self.put('scripts/config/.gitignore', b'conf\n*.o\n')
+        source = self.put('scripts/config/source\nfile.c', b'original')
+        before = self.keys()
+        self.put('scripts/config/conf', b'generated')
+        self.put('scripts/config/space name.o', b'object')
+        self.assertEqual(before, self.keys())
+        source.write_bytes(b'changed')
+        for old, new in zip(before, self.keys()):
+            self.assertNotEqual(old, new)
+        with patch('subprocess.run', wraps=subprocess.run) as git:
+            self.keys()
+            with self.subTest(batch=True):
+                self.assertEqual(git.call_count, 2)
+        for module, extra in ((self.tc, ()), (self.tb, ('tc',))):
+            with self.subTest(module=module.__name__), patch('subprocess.run', return_value=
+                    subprocess.CompletedProcess(['git', 'check-ignore'], 128, stdout=b'')):
+                with self.assertRaisesRegex(ValueError, 'git check-ignore'):
+                    module.key(self.root, 'builder', *extra)
+
     def test_scan_error_cannot_produce_partial_keys(self):
         self.keys()
         with patch('os.scandir', side_effect=OSError('scan failed')):

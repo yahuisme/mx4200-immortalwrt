@@ -138,6 +138,7 @@ class RecoveryTests(unittest.TestCase):
         for name in ('build_dir/host', 'staging_dir/host/bin',
                      'build_dir/toolchain-test', 'staging_dir/toolchain-test'):
             (self.root / name).mkdir(parents=True)
+            (self.root / name / 'fixture').touch()
         binary = self.root / 'staging_dir/host/bin/ccache'
         binary.write_bytes(b'not run by structural validation')
         binary.chmod(0o755)
@@ -186,6 +187,7 @@ class RecoveryTests(unittest.TestCase):
                     for name in ('build_dir/host', 'staging_dir/host/bin',
                                  'build_dir/toolchain-test', 'staging_dir/toolchain-test'):
                         (self.root / name).mkdir(parents=True)
+                        (self.root / name / 'fixture').touch()
                     binary = self.root / 'staging_dir/host/bin/ccache'
                     binary.write_bytes(b'nonempty')
                     binary.chmod(0o755)

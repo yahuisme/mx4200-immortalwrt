@@ -108,7 +108,8 @@ def key(root, builder):
         if not base.exists():
             raise ValueError('missing input: ' + name)
         mode = base.lstat().st_mode
-        entries = cache_config.tree_entries(base) if stat.S_ISDIR(mode) else [(base, mode)]
+        walk = cache_config.script_entries if name == 'scripts' else cache_config.tree_entries
+        entries = walk(base) if stat.S_ISDIR(mode) else [(base, mode)]
         for path, mode in entries:
             p = Path(path)
             rel = p.relative_to(root)
@@ -127,10 +128,6 @@ def key(root, builder):
                             versioned[1] in ('backport', 'pending', 'hack', 'files') and version_root.is_dir()
                             or versioned[1] in ('config', 'kernel') and version_root.is_file()):
                         continue
-            # Generated Kconfig binaries must not fingerprint the previous host.
-            if rel.parts[:2] == ('scripts', 'config') and subprocess.run(
-                    ['git', 'check-ignore', '-q', str(rel)], cwd=root).returncode == 0:
-                continue
             if stat.S_ISLNK(mode):
                 raise ValueError('unsupported linked input: ' + str(rel))
             if stat.S_ISREG(mode):
@@ -169,6 +166,10 @@ def validate_artifacts(root):
         roots[path.parent.name][path.name] = not path.is_symlink() and path.is_dir()
     toolchain_archive.validate_roots(roots)
     validate_ccache(root)
+    for path in paths:
+        with os.scandir(path) as entries:
+            if next(entries, None) is None:
+                raise ValueError(f'empty toolchain artifact: {path}')
     return paths
 
 

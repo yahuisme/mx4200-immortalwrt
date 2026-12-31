@@ -45,6 +45,31 @@ class ImageStageTests(unittest.TestCase):
                              {p.name: p.read_bytes() for p in directory.glob('*linksys_mx4200*-*.bin')})
             self.assertEqual(len(list(output.iterdir())), 4)
 
+    def test_unreadable_sibling_cannot_hide_an_extra_image(self):
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            targets, _, _ = self.fixture(root)
+            other = targets / 'other'
+            other.mkdir()
+            (other / 'extra-factory.bin').write_bytes(b'unexpected')
+            # pathlib can cache scandir, so inject the real scan error in a child.
+            result = subprocess.run([sys.executable, '-c', """
+import sys
+from pathlib import Path
+from scripts.release_images import stage
+targets = Path(sys.argv[1])
+def interrupt(event, args):
+    if event == 'os.scandir' and Path(args[0]) == targets / 'other':
+        raise OSError('incomplete scan')
+sys.addaudithook(interrupt)
+stage(targets, targets.parent / 'firmware')
+""", targets], cwd=ROOT, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('OSError: incomplete scan', result.stderr)
+            self.assertFalse((root / 'firmware').exists())
+
     def test_rejects_invalid_image_sets_across_all_targets_before_copy(self):
         for case in ('missing', 'empty', 'directory', 'symlink', 'wrong-name',
                      'extra-factory', 'extra-sysupgrade', 'extra-other-target', 'wrong-parent'):
@@ -112,12 +137,13 @@ class ImageStageTests(unittest.TestCase):
                 self.assertFalse(output.exists())
 
     def test_staged_output_still_requires_nonempty_regular_nonsymlink_images(self):
-        for case in ('empty', 'directory', 'symlink'):
+        for case in ('empty', 'truncated', 'directory', 'symlink'):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 targets, _, _ = self.fixture(root)
                 def bad_copy(source, destination):
                     if case == 'empty': destination.touch()
+                    if case == 'truncated': destination.write_bytes(source.read_bytes()[:-1])
                     if case == 'directory': destination.mkdir()
                     if case == 'symlink': destination.symlink_to(source)
                 with patch.object(release_images.shutil, 'copyfile', side_effect=bad_copy):

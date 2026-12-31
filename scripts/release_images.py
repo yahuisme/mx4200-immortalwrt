@@ -55,9 +55,10 @@ def stage(targets, output, group=None):
     if any(p.parent != directory for p in selected):
         raise ValueError('expected exact nonempty native factory/sysupgrade images')
     data = json.loads((directory / 'profiles.json').read_text())
-    for entry in native_rows(data, contract):
-        if entry['size'] != (directory / entry['name']).stat().st_size:
-            raise ValueError('image metadata differs from output: ' + entry['name'])
+    sizes = {entry['name']: entry['size'] for entry in native_rows(data, contract)}
+    for name, size in sizes.items():
+        if size != (directory / name).stat().st_size:
+            raise ValueError('image metadata differs from output: ' + name)
     # Reject all metadata/input failures before creating either group's output.
     output.mkdir()
     for key, item in groups.items():
@@ -67,7 +68,10 @@ def stage(targets, output, group=None):
         native = [name for name in item['images'] if name not in external]
         for name in native:
             shutil.copyfile(directory / name, destination / name)
-        validate_images(image_paths(destination, names=native), native)
+        staged = validate_images(image_paths(destination, names=native), native)
+        for path in staged:
+            if path.stat().st_size != sizes[path.name]:
+                raise ValueError('staged image size mismatch: ' + path.name)
 
 
 if __name__ == '__main__':
