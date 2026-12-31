@@ -11,6 +11,7 @@
 | `994` | 首次启用监听模式时才填充专用接收缓冲，重复启用时复用已有缓冲 | [OpenWrt #27480](https://github.com/openwrt/openwrt/pull/27480) |
 | `995` | 内核管理的总内存不超过 512 MiB 时缩小 TX 完成、REO 目的、RXDMA 补充和监听状态环。超过该阈值时沿用原尺寸 | [OpenWrt #27483](https://github.com/openwrt/openwrt/pull/27483) |
 | `996` | 无线固件恢复后，通知 hostapd 解除普通 AP 的客户端关联，让客户端重连，避免显示已连接却无法收发数据 | [OpenWrt #28002](https://github.com/openwrt/openwrt/pull/28002)（`46183b07d267`），本项目适配 |
+| `997` | 将 DFS 信道可用性检查（CAC）的默认值和更长的规则值限制为 10 秒。保留更短的值、雷达处理和命中后的禁用计时；10 秒可能低于当地法规要求 | [SBE1V1K `973`](https://github.com/yahuisme/sbe1v1k-immortalwrt/commit/5f597f8ac70d185e9c7589138ad95d600b1a1ef5) |
 
 补丁在原生 ath11k 补丁之后应用，顺序与输入校验见[构建脚本](../ath11k_backports.py)。
 
