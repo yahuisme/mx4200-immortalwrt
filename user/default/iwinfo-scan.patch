@@ -1,10 +1,231 @@
 Subject: [PATCH] iwinfo: never stop a running AP to scan
 
 Scan active APs in place. Only tear down temporary scan interfaces.
+Resolve custom UCI names after real interfaces and PHY names.
+Subscribe before triggering on a separate socket so the ACK cannot eat
+a fast completion. Bound the wait and only dump after this netdev
+reports NEW_SCAN_RESULTS, never on abort or another netdev's event.
 
 --- a/iwinfo_nl80211.c
 +++ b/iwinfo_nl80211.c
-@@ -1187,7 +1187,8 @@
+@@ -29,6 +29,8 @@
+ #include <stdarg.h>
+ #include <endian.h>
+ #include <stdlib.h>
++#include <poll.h>
++#include <time.h>
+ 
+ #include "iwinfo_nl80211.h"
+ 
+@@ -599,7 +601,7 @@
+ 	return NL_SKIP;
+ }
+ 
+-static int nl80211_subscribe(const char *family, const char *group)
++static int nl80211_subscribe(struct nl_sock *events, const char *family, const char *group)
+ {
+ 	struct nl80211_group_conveyor cv = { .name = group, .id = -ENOENT };
+ 	struct nl80211_msg_conveyor *req;
+@@ -614,7 +616,7 @@
+ 		if (err)
+ 			return err;
+ 
+-		return nl_socket_add_membership(nls->nl_sock, cv.id);
++		return cv.id > 0 ? nl_socket_add_membership(events, cv.id) : -ENOENT;
+ 
+ nla_put_failure:
+ 		nl80211_free(req);
+@@ -624,59 +626,106 @@
+ }
+ 
+ 
+-static int nl80211_wait_cb(struct nl_msg *msg, void *arg)
+-{
+-	struct nl80211_event_conveyor *cv = arg;
+-	struct genlmsghdr *gnlh = nlmsg_data(nlmsg_hdr(msg));
+-
+-	if (cv->wait[gnlh->cmd / 32] & (1 << (gnlh->cmd % 32)))
+-		cv->recv = gnlh->cmd;
+-
+-	return NL_SKIP;
+-}
+-
+-static int nl80211_wait_seq_check(struct nl_msg *msg, void *arg)
+-{
+-	return NL_OK;
+-}
+-
+-static int __nl80211_wait(const char *family, const char *group, ...)
+-{
+-	struct nl80211_event_conveyor cv = { };
+-	struct nl_cb *cb;
+-	int err = 0;
+-	int cmd;
+-	va_list ap;
+-
+-	if (nl80211_subscribe(family, group))
+-		return -ENOENT;
+-
+-	cb = nl_cb_alloc(NL_CB_DEFAULT);
+-
+- 	if (!cb)
+-		return -ENOMEM;
+-
+-	nl_cb_err(cb,                  NL_CB_CUSTOM, nl80211_msg_error,      &err);
+-	nl_cb_set(cb, NL_CB_SEQ_CHECK, NL_CB_CUSTOM, nl80211_wait_seq_check, NULL);
+-	nl_cb_set(cb, NL_CB_VALID,     NL_CB_CUSTOM, nl80211_wait_cb,        &cv );
+-
+-	va_start(ap, group);
+-
+-	for (cmd = va_arg(ap, int); cmd != 0; cmd = va_arg(ap, int))
+-		cv.wait[cmd / 32] |= (1 << (cmd % 32));
+-
+-	va_end(ap);
+-
+-	while (!cv.recv && !err)
+-		nl_recvmsgs(nls->nl_sock, cb);
+-
+-	nl_cb_put(cb);
+-
+-	return err;
+-}
+-
+-#define nl80211_wait(family, group, ...) \
+-	__nl80211_wait(family, group, __VA_ARGS__, 0)
++struct nl80211_scan_event {
++	uint32_t ifindex;
++	bool started;
++	int recv;
++};
++
++static int nl80211_wait_cb(struct nl_msg *msg, void *arg)
++{
++	struct nl80211_scan_event *cv = arg;
++	struct nlmsghdr *hdr = nlmsg_hdr(msg);
++	struct genlmsghdr *gnlh;
++	struct nlattr *attr;
++	uint32_t ifindex = 0;
++	int rem;
++
++	if (nlmsg_get_src(msg)->nl_pid || hdr->nlmsg_type != genl_family_get_id(nls->nl80211) ||
++	    !genlmsg_valid_hdr(hdr, 0))
++		return NL_SKIP;
++
++	gnlh = nlmsg_data(hdr);
++	rem = genlmsg_attrlen(gnlh, 0);
++	for (attr = genlmsg_attrdata(gnlh, 0); rem > 0; attr = nla_next(attr, &rem))
++	{
++		if (!nla_ok(attr, rem) || NLA_ALIGN(attr->nla_len) > rem)
++			return NL_SKIP;
++		if (nla_type(attr) != NL80211_ATTR_IFINDEX)
++			continue;
++		if (ifindex || attr->nla_type != NL80211_ATTR_IFINDEX ||
++		    nla_len(attr) != sizeof(uint32_t))
++			return NL_SKIP;
++		ifindex = nla_get_u32(attr);
++		if (!ifindex)
++			return NL_SKIP;
++	}
++
++	/* Ignore a previous scan finishing between subscription and trigger. */
++	if (rem || ifindex != cv->ifindex)
++		return NL_SKIP;
++	if (gnlh->cmd == NL80211_CMD_TRIGGER_SCAN)
++		cv->started = true;
++	if (!cv->started || (gnlh->cmd != NL80211_CMD_NEW_SCAN_RESULTS &&
++	                     gnlh->cmd != NL80211_CMD_SCAN_ABORTED))
++		return NL_SKIP;
++
++	cv->recv = gnlh->cmd;
++	return NL_STOP;
++}
++
++static int64_t nl80211_scan_ms(void)
++{
++	struct timespec ts;
++
++	if (clock_gettime(CLOCK_MONOTONIC, &ts))
++		return -1;
++	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
++}
++
++static int nl80211_wait(struct nl_sock *events, uint32_t ifindex)
++{
++	struct nl80211_scan_event cv = { .ifindex = ifindex };
++	struct pollfd pfd = { .fd = nl_socket_get_fd(events), .events = POLLIN };
++	int64_t now = nl80211_scan_ms(), deadline;
++	int ret;
++
++	nl_socket_disable_seq_check(events);
++	if (now < 0 || nl_socket_modify_cb(events, NL_CB_VALID, NL_CB_CUSTOM, nl80211_wait_cb, &cv))
++		return -1;
++
++	/* One budget for the whole channel sweep, even with unrelated traffic. */
++	deadline = now + 20000;
++	while (!cv.recv)
++	{
++		now = nl80211_scan_ms();
++		if (now < 0 || now >= deadline)
++			return -1;
++		ret = poll(&pfd, 1, deadline - now);
++		if (ret < 0 && errno == EINTR)
++			continue;
++		if (ret <= 0 || pfd.revents != POLLIN || nl_recvmsgs_default(events) < 0)
++			return -1;
++	}
++
++	return cv.recv;
++}
++
++/* Use one resolved netdev for trigger, multicast matching and dump. */
++static int nl80211_scan_request(uint32_t ifindex, int cmd, int flags,
++                                int (*cb)(struct nl_msg *, void *), void *arg)
++{
++	struct nl80211_msg_conveyor *req = nl80211_new(nls->nl80211, cmd, flags);
++
++	if (!req)
++		return -1;
++	if (nla_put_u32(req->msg, NL80211_ATTR_IFINDEX, ifindex))
++	{
++		nl80211_free(req);
++		return -1;
++	}
++	return nl80211_send(req, cb, arg);
++}
+ 
+ /* This is linux's ieee80211_freq_khz_to_channel() which is:
+  * SPDX-License-Identifier: GPL-2.0
+@@ -899,18 +948,22 @@
+ }
+ 
+ 
+-static int nl80211_get_if_data(const char *ifname, struct nl80211_if_data *data)
+-{
+-	char *res;
+-
+-	res = nl80211_phy2ifname(ifname);
+-
++/* Scan candidates are netdevs, even if UCI has a section with the same name. */
++static int nl80211_get_netdev_data(const char *ifname, struct nl80211_if_data *data)
++{
+ 	data->mode = IWINFO_OPMODE_UNKNOWN;
+ 	data->radio_idx = -1;
+-	nl80211_request(res ? res : ifname, NL80211_CMD_GET_INTERFACE, 0,
++	nl80211_request(ifname, NL80211_CMD_GET_INTERFACE, 0,
+ 	                nl80211_get_mode_cb, data);
+ 
+ 	return (data->mode == IWINFO_OPMODE_UNKNOWN) ? -1 : 0;
++}
++
++static int nl80211_get_if_data(const char *ifname, struct nl80211_if_data *data)
++{
++	const char *res = nl80211_phy2ifname(ifname);
++
++	return nl80211_get_netdev_data(res ? res : ifname, data);
+ }
+ 
+ static int nl80211_get_mode(const char *ifname, int *buf)
+@@ -1187,7 +1240,8 @@
  		NLA_PUT_STRING(req->msg, NL80211_ATTR_IFNAME, nif);
  		NLA_PUT_U32(req->msg, NL80211_ATTR_IFTYPE, NL80211_IFTYPE_STATION);
  
@@ -14,7 +235,7 @@ Scan active APs in place. Only tear down temporary scan interfaces.
  
  		snprintf(path, sizeof(path) - 1,
  		         "/proc/sys/net/ipv6/conf/%s/disable_ipv6", nif);
-@@ -1223,29 +1224,6 @@
+@@ -1223,29 +1277,6 @@
  		nl80211_free(req);
  	}
  }
@@ -44,18 +265,64 @@ Scan active APs in place. Only tear down temporary scan interfaces.
  
  static int nl80211_probe(const char *ifname)
  {
-@@ -3142,8 +3120,8 @@
+@@ -2906,22 +2937,30 @@ static int nl80211_get_scanlist_nl(const char *ifname, char *buf, int *len)
+ 		.e = (struct iwinfo_scanlist_entry *)buf,
+ 		.max = IWINFO_BUFSIZE / sizeof(struct iwinfo_scanlist_entry),
+ 	};
++	struct nl_sock *events = NULL;
++	uint32_t ifindex = if_nametoindex(!strncmp(ifname, "mon.", 4) ? ifname + 4 : ifname);
+ 
+-	if (nl80211_request(ifname, NL80211_CMD_TRIGGER_SCAN, 0, NULL, NULL))
++	if (!ifindex)
+ 		goto out;
+ 
+-	if (nl80211_wait("nl80211", "scan",
+-	                 NL80211_CMD_NEW_SCAN_RESULTS, NL80211_CMD_SCAN_ABORTED))
++	events = nl_socket_alloc();
++	if (!events || genl_connect(events) || nl_socket_set_nonblocking(events) ||
++	    nl80211_subscribe(events, "nl80211", "scan") ||
++	    nl80211_scan_request(ifindex, NL80211_CMD_TRIGGER_SCAN, 0, NULL, NULL) ||
++	    nl80211_wait(events, ifindex) != NL80211_CMD_NEW_SCAN_RESULTS)
+ 		goto out;
+ 
+-	if (nl80211_request(ifname, NL80211_CMD_GET_SCAN, NLM_F_DUMP,
+-	                    nl80211_get_scanlist_cb, &sl))
++	if (nl80211_scan_request(ifindex, NL80211_CMD_GET_SCAN, NLM_F_DUMP,
++	                         nl80211_get_scanlist_cb, &sl))
+ 		goto out;
+ 
++	nl_socket_free(events);
+ 	*len = sl.len * sizeof(struct iwinfo_scanlist_entry);
+ 	return 0;
+ 
+ out:
++	if (events)
++		nl_socket_free(events);
+ 	*len = 0;
+ 	return -1;
+ }
+@@ -3142,13 +3181,16 @@
  
  static int nl80211_get_scanlist(const char *ifname, char *buf, int *len)
  {
 -	char *res;
 -	int rv, mode;
++	struct nl80211_if_data data = {};
 +	char *res, path[128], flags[16];
-+	int rv = -1, mode;
++	int rv = -1;
  
  	*len = 0;
  
-@@ -3163,6 +3141,8 @@
+-	/* Got a radioX pseudo interface, find some interface on it or create one */
+-	if (!strncmp(ifname, "radio", 5))
++	/* Resolve UCI sections only after ruling out a real netdev or PHY. */
++	if (!nl80211_is_ifname(ifname) &&
++	    nl80211_phy_idx_from_phy(ifname) < 0 &&
++	    nl80211_phy_idx_from_uci(ifname) >= 0)
+ 	{
+ 		/* Reuse existing interface */
+ 		if ((res = nl80211_phy2ifname(ifname)) != NULL)
+@@ -3163,6 +3205,8 @@
  			nl80211_ifdel(res);
  			return rv;
  		}
@@ -64,7 +331,7 @@ Scan active APs in place. Only tear down temporary scan interfaces.
  	}
  
  	/* WPA supplicant */
-@@ -3171,65 +3151,38 @@
+@@ -3171,65 +3215,38 @@
  		return 0;
  	}
  
@@ -76,11 +343,11 @@ Scan active APs in place. Only tear down temporary scan interfaces.
 -	          mode == IWINFO_OPMODE_MONITOR) &&
 -	         iwinfo_ifup(ifname))
 -	{
-+	if (nl80211_get_mode(ifname, &mode))
++	if (nl80211_get_netdev_data(ifname, &data))
 +		return -1;
 +
 +	/* Scan a running AP in place, without changing its interface flags. */
-+	if (mode == IWINFO_OPMODE_MASTER)
++	if (data.mode == IWINFO_OPMODE_MASTER)
 +	{
 +		snprintf(path, sizeof(path), "/sys/class/net/%s/flags", ifname);
 +		if (nl80211_readstr(path, flags, sizeof(flags)) <= 0)
@@ -88,9 +355,9 @@ Scan active APs in place. Only tear down temporary scan interfaces.
 +		if (strtoul(flags, NULL, 0) & IFF_UP)
 +			return nl80211_get_scanlist_nl(ifname, buf, len);
 +	}
-+	else if (mode == IWINFO_OPMODE_ADHOC ||
-+	         mode == IWINFO_OPMODE_CLIENT ||
-+	         mode == IWINFO_OPMODE_MONITOR)
++	else if (data.mode == IWINFO_OPMODE_ADHOC ||
++	         data.mode == IWINFO_OPMODE_CLIENT ||
++	         data.mode == IWINFO_OPMODE_MONITOR)
 +	{
 +		if (!iwinfo_ifup(ifname))
 +			return -1;

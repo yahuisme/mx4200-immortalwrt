@@ -1,7 +1,9 @@
 """Exact TC archive graph checks through the production recovery CLI."""
 import gzip
 import io
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -30,15 +32,17 @@ class ToolchainArchiveTests(unittest.TestCase):
                                '--restored', 'matched', '--outcome', 'success'],
                               text=True, capture_output=True)
 
-    def archive_entries(self, extra=(), roots=None, empty=None):
+    def archive_entries(self, extra=(), roots=None):
         with tarfile.open(self.archive / 'toolchain.tar.gz', 'w:gz') as tf:
             for name in ('build_dir/host', 'staging_dir/host', *(roots if roots is not None else (
                     'build_dir/toolchain-test', 'staging_dir/toolchain-test'))):
                 item = tarfile.TarInfo(name)
                 item.type = tarfile.DIRTYPE
                 tf.addfile(item)
-                if name != empty:
-                    tf.addfile(self.member(name + '/fixture'), io.BytesIO(b'x'))
+                tf.addfile(self.member(name + '/fixture'), io.BytesIO(b'x'))
+                if name.startswith('staging_dir/toolchain-'):
+                    gcc = self.member(name + '/bin/aarch64-openwrt-linux-musl-gcc', mode=0o755)
+                    tf.addfile(gcc, io.BytesIO(b'x'))
             item = tarfile.TarInfo('staging_dir/host/bin/ccache')
             item.mode = 0o755
             item.size = 2
@@ -46,6 +50,11 @@ class ToolchainArchiveTests(unittest.TestCase):
             for item in extra:
                 tf.addfile(item, io.BytesIO(b'x' * item.size) if item.isfile() else None)
         (self.archive / 'key').write_text('matched\n')
+
+    def pack(self):
+        return subprocess.run([sys.executable, str(SCRIPT.with_name('cache.py')),
+                               'toolchain', str(self.root), str(self.archive), 'matched'],
+                              text=True, capture_output=True)
 
     def test_complete_root_sets_are_checked_before_extract_and_recover_cold(self):
         cases = (
@@ -81,20 +90,45 @@ class ToolchainArchiveTests(unittest.TestCase):
                 self.assertEqual(list(self.root.iterdir()), [])
                 self.assertEqual(list(self.archive.iterdir()), [])
 
-    def test_empty_toolchain_roots_cannot_seed_or_restore_an_exact_hit(self):
-        for empty in ('build_dir/host', 'build_dir/toolchain-test', 'staging_dir/toolchain-test'):
-            with self.subTest(empty=empty):
-                self.archive_entries(empty=empty)
+    def test_toolchain_health_at_pack_and_restore(self):
+        roots = ('build_dir/host', 'build_dir/toolchain-test', 'staging_dir/host', 'staging_dir/toolchain-test')
+        for bad in (*roots, 'missing', 'empty', 'nonexecutable', 'symlink'):
+            with self.subTest(bad=bad):
+                self.archive_entries()
+                control = self.cli()
+                self.assertIn('hit=true', control.stdout, control.stderr)
+                gcc = self.root / 'staging_dir/toolchain-test/bin/aarch64-openwrt-linux-musl-gcc'
+                if bad in roots:
+                    shutil.rmtree(self.root / bad)
+                    (self.root / bad).mkdir()
+                elif bad == 'missing':
+                    gcc.unlink()
+                elif bad == 'empty':
+                    gcc.write_bytes(b'')
+                elif bad == 'nonexecutable':
+                    gcc.chmod(0o644)
+                else:
+                    gcc.rename(gcc.with_name('real-gcc'))
+                    gcc.symlink_to('real-gcc')
+                reason = 'empty toolchain artifact' if bad in roots else 'target gcc'
+                with self.subTest(action='pack'):
+                    packed = self.pack()
+                    self.assertEqual(packed.returncode, 42, packed.stderr)
+                    self.assertIn(reason, packed.stderr)
+                    self.assertFalse(list(self.archive.iterdir()))
+
+                # A previously saved entry bypasses today's pack guard.
+                (self.archive / 'toolchain.tar.zst').unlink(missing_ok=True)
+                with tarfile.open(self.archive / 'toolchain.tar.gz', 'w:gz') as tf:
+                    for name in roots:
+                        tf.add(self.root / name, arcname=name)
+                (self.archive / 'key').write_text('matched\n')
                 result = self.cli()
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn('state=rejected', result.stdout)
-                self.assertIn('empty toolchain artifact', result.stderr)
+                self.assertEqual(result.stdout, 'hit=false\nmatched-key=\nstate=rejected\n', result.stderr)
+                self.assertIn(reason, result.stderr)
+                self.assertNotIn('exact toolchain restored', result.stderr)
                 self.assertFalse(list(self.root.iterdir()))
-                self.archive_entries()
-                self.assertIn('hit=true', self.cli().stdout)
-                (self.root / empty / 'fixture').unlink()
-                with self.assertRaisesRegex(ValueError, 'empty toolchain artifact'):
-                    cache.pack(self.root, self.archive, 'toolchain', 'matched')
                 self.assertFalse(list(self.archive.iterdir()))
 
     def test_matching_multiple_generations_pack_and_restore(self):
@@ -125,7 +159,7 @@ class ToolchainArchiveTests(unittest.TestCase):
                     path.symlink_to('toolchain-test', target_is_directory=True)
                 try:
                     with patch.object(cache.subprocess, 'run', wraps=subprocess.run) as tar:
-                        with self.assertRaisesRegex(ValueError, 'toolchain artifact'):
+                        with self.assertRaisesRegex(cache.PackRejected, 'toolchain artifact'):
                             cache.pack(self.root, self.archive, 'toolchain', 'matched')
                         tar.assert_not_called()
                     self.assertEqual(list(self.archive.iterdir()), [])
@@ -158,12 +192,74 @@ class ToolchainArchiveTests(unittest.TestCase):
         self.assertEqual(list(self.root.iterdir()), [])
         self.assertEqual(list(self.archive.iterdir()), [])
 
+    def test_maintenance_handles_real_pack_rejection_but_not_io_failure(self):
+        from test_cache_workflow import render, step
+
+        block = render(step('dl_changed')['run'], {
+            'steps.tc_restore.outputs.hit': 'false', 'steps.tc_repair.outputs.save': 'true'})
+        stub = """
+        docker_exec() {
+            if [ "$4" = toolchain ]; then "$PYTHON" "$PACKER" "$4" "$5" tcarchive "$7"; fi
+        }
+        sudo() { if [ "$1" = rm ]; then "$@"; else echo save=false; fi; }
+        """
+        self.archive_entries()
+        self.assertIn('hit=true', self.cli().stdout)
+        out = self.base / 'tcarchive'
+        for case in ('healthy', 'empty', 'io'):
+            with self.subTest(case=case):
+                if case == 'empty':
+                    (self.root / 'build_dir/host/fixture').unlink()
+                elif case == 'io':
+                    (out / 'toolchain.tar.zst').mkdir()
+                proc = subprocess.run(['bash', '-e', '-c', stub + block], cwd=self.base,
+                                      env=dict(os.environ, PYTHON=sys.executable, PACKER=str(SCRIPT.with_name('cache.py')),
+                                               DK_OPENWRT=str(self.root), GITHUB_OUTPUT=os.devnull),
+                                      text=True, capture_output=True)
+                self.assertEqual(proc.returncode, 1 if case == 'io' else 0, proc.stderr)
+                if case == 'healthy':
+                    self.assertEqual({p.name for p in out.iterdir()}, {'key', 'toolchain.tar.zst'})
+                elif case == 'empty':
+                    self.assertIn('pack rejected: empty toolchain artifact', proc.stderr)
+                    self.assertIn('::warning::', proc.stdout)
+                    self.assertFalse(list(out.iterdir()))
+                else:
+                    self.assertIn('IsADirectoryError', proc.stderr)
+
+    def test_pack_does_not_treat_root_scan_failure_as_missing_artifacts(self):
+        self.archive_entries()
+        self.assertIn('hit=true', self.cli().stdout)
+        # pathlib may suppress directory I/O errors during wildcard expansion.
+        probe = """
+import os, runpy, sys
+
+def fail_scan(event, args):
+    if event in ('os.scandir', 'os.listdir') and str(args[0]) == os.path.join(sys.argv[2], 'build_dir'):
+        raise OSError('root scan failed')
+
+sys.argv = sys.argv[1:]
+sys.addaudithook(fail_scan)
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+        proc = subprocess.run([sys.executable, '-c', probe, str(SCRIPT.with_name('cache.py')),
+                               'toolchain', self.root, self.archive, 'matched'], text=True, capture_output=True)
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertIn('root scan failed', proc.stderr)
+        self.assertFalse(list(self.archive.iterdir()))
+
+    def test_artifact_io_error_is_not_a_pack_rejection(self):
+        self.archive_entries()
+        self.assertIn('hit=true', self.cli().stdout)
+        with patch.object(cache.os, 'scandir', side_effect=OSError('read failure')):
+            with self.assertRaisesRegex(OSError, 'read failure'):
+                cache.pack(self.root, self.archive, 'toolchain', 'matched')
+        self.assertFalse(list(self.archive.iterdir()))
+
     def test_rejected_toolchain_archive_has_no_candidate(self):
         self.archive_entries()
         self.assertIn('hit=true', self.cli().stdout)
         (self.root / 'staging_dir/host/bin/bad').symlink_to('../../../scripts/noop.sh')
-        proc = subprocess.run([sys.executable, str(SCRIPT.with_name('cache.py')), 'toolchain',
-                               str(self.root), str(self.archive), 'matched'], text=True, capture_output=True)
+        proc = self.pack()
         self.assertEqual(proc.returncode, 42, proc.stderr)
         self.assertIn('archive link escapes host pair', proc.stderr)
         self.assertFalse(list(self.archive.iterdir()))
@@ -237,9 +333,7 @@ class ToolchainArchiveTests(unittest.TestCase):
         data = legacy.read_bytes()
         self.assertIn('hit=true\n', self.cli().stdout)
         legacy.write_bytes(data)
-        packed = subprocess.run([sys.executable, str(SCRIPT.with_name('cache.py')),
-                                 'toolchain', str(self.root), str(self.archive), 'matched'],
-                                text=True, capture_output=True)
+        packed = self.pack()
         self.assertEqual(packed.returncode, 0, packed.stdout + packed.stderr)
         self.assertFalse(legacy.exists())
         current = self.archive / 'toolchain.tar.zst'
@@ -316,6 +410,10 @@ class ToolchainArchiveTests(unittest.TestCase):
             (root / parent / 'toolchain-test').mkdir()
             (root / parent / 'toolchain-test/fixture').touch()
         (root / 'build_dir/host/fixture').touch()
+        gcc = root / 'staging_dir/toolchain-test/bin/aarch64-openwrt-linux-musl-gcc'
+        gcc.parent.mkdir()
+        gcc.write_bytes(b'fixture')
+        gcc.chmod(0o755)
         tools = root / 'staging_dir/host/bin'
         tools.mkdir()
         (tools / 'ccache').write_bytes(b'fixture')

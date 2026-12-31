@@ -147,16 +147,16 @@ def key(root, builder):
 
 
 def artifacts(root):
-    return [p for pattern in ('build_dir/host', 'build_dir/toolchain-*',
-                             'staging_dir/host', 'staging_dir/toolchain-*')
-            for p in sorted(root.glob(pattern))]
-
-
-def validate_ccache(root):
-    binary = root / 'staging_dir/host/bin/ccache'
-    if (binary.is_symlink() or not binary.is_file() or not binary.stat().st_size
-            or not os.access(binary, os.X_OK)):
-        raise ValueError('missing nonempty executable host ccache')
+    # glob() can turn a directory read failure into an apparently missing pair.
+    paths = []
+    for base in ('build_dir', 'staging_dir'):
+        try:
+            names = os.listdir(root / base)
+        except (FileNotFoundError, NotADirectoryError):
+            continue  # validate_roots rejects an absent side.
+        paths.extend(root / base / name for name in sorted(names)
+                     if name == 'host' or name.startswith('toolchain-'))
+    return paths
 
 
 def validate_artifacts(root):
@@ -165,11 +165,18 @@ def validate_artifacts(root):
     for path in paths:
         roots[path.parent.name][path.name] = not path.is_symlink() and path.is_dir()
     toolchain_archive.validate_roots(roots)
-    validate_ccache(root)
     for path in paths:
         with os.scandir(path) as entries:
             if next(entries, None) is None:
                 raise ValueError(f'empty toolchain artifact: {path}')
+    # Inspect the native drivers without running restored code.
+    for name in roots['staging_dir']:
+        tool, label = (('ccache', 'host ccache') if name == 'host' else
+                       ('aarch64-openwrt-linux-musl-gcc', 'target gcc'))
+        binary = root / 'staging_dir' / name / 'bin' / tool
+        if (binary.is_symlink() or not binary.is_file() or not binary.stat().st_size
+                or not os.access(binary, os.X_OK)):
+            raise ValueError(f'missing nonempty executable {label}')
     return paths
 
 
@@ -203,7 +210,10 @@ def pack(root, cache, kind, expected):
     keyfile = cache / 'key'
     if kind == 'toolchain':
         keyfile.unlink(missing_ok=True)
-        paths = validate_artifacts(root)
+        try:
+            paths = validate_artifacts(root)
+        except ValueError as exc:
+            raise PackRejected(str(exc)) from exc
         names = [str(p.relative_to(root)) for p in paths]
     else:
         names = ['.']

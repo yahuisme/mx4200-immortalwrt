@@ -75,6 +75,12 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(list(self.root.iterdir()), [])
         self.assertEqual(list(self.archive.iterdir()), [])
 
+    def target_gcc(self):
+        gcc = self.root / 'staging_dir/toolchain-test/bin/aarch64-openwrt-linux-musl-gcc'
+        gcc.parent.mkdir(exist_ok=True)
+        gcc.write_bytes(b'fixture')
+        gcc.chmod(0o755)
+
     def test_exact_valid_archives_report_healthy_and_miss_cannot_reuse_leftovers(self):
         for kind in ('toolchain', 'bootstrap'):
             with self.subTest(kind=kind):
@@ -92,6 +98,7 @@ class RecoveryTests(unittest.TestCase):
                 for name in ('build_dir/toolchain-test', 'staging_dir/toolchain-test'):
                     (self.root / name).mkdir(parents=True, exist_ok=True)
                     (self.root / name / 'keep').write_text('toolchain')
+                self.target_gcc()
                 script = 'cache.py' if kind == 'toolchain' else 'bootstrap_cache.py'
                 mode = 'toolchain' if kind == 'toolchain' else 'pack'
                 packed = subprocess.run([sys.executable, str(REPO / 'scripts' / script), mode,
@@ -123,6 +130,11 @@ class RecoveryTests(unittest.TestCase):
                     for tool in ('ccache', 'cmake'):
                         tf.addfile(tarfile.TarInfo('build_dir/host/' + tool + '-1/.built'))
                         tf.addfile(tarfile.TarInfo('staging_dir/host/stamp/.' + tool + '_installed'))
+                    if kind == 'toolchain':
+                        tf.addfile(tarfile.TarInfo('build_dir/toolchain-test/.built'))
+                        gcc = tarfile.TarInfo('staging_dir/toolchain-test/bin/aarch64-openwrt-linux-musl-gcc')
+                        gcc.mode, gcc.size = 0o755, 1
+                        tf.addfile(gcc, io.BytesIO(b'x'))
                     entry = tarfile.TarInfo('staging_dir/host/bin/ccache')
                     entry.mode = 0o755
                     tf.addfile(entry)
@@ -139,6 +151,7 @@ class RecoveryTests(unittest.TestCase):
                      'build_dir/toolchain-test', 'staging_dir/toolchain-test'):
             (self.root / name).mkdir(parents=True)
             (self.root / name / 'fixture').touch()
+        self.target_gcc()
         binary = self.root / 'staging_dir/host/bin/ccache'
         binary.write_bytes(b'not run by structural validation')
         binary.chmod(0o755)
@@ -166,7 +179,7 @@ class RecoveryTests(unittest.TestCase):
                 result = subprocess.run(pack, text=True, capture_output=True)
                 if bad == 'directory':
                     binary.rmdir()
-                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(result.returncode, 42, result.stderr)
                 self.assertIn('missing nonempty executable host ccache', result.stderr)
                 self.assertEqual(list(self.archive.iterdir()), [])
 
@@ -188,6 +201,7 @@ class RecoveryTests(unittest.TestCase):
                                  'build_dir/toolchain-test', 'staging_dir/toolchain-test'):
                         (self.root / name).mkdir(parents=True)
                         (self.root / name / 'fixture').touch()
+                    self.target_gcc()
                     binary = self.root / 'staging_dir/host/bin/ccache'
                     binary.write_bytes(b'nonempty')
                     binary.chmod(0o755)
