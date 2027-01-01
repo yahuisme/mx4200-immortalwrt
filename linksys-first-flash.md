@@ -113,7 +113,7 @@ TTL 接线：  GND     RX      不接    TX
 
 **一次复制一个命令框，不带换行。** 在 PuTTY 中右键粘贴，核对整行回显后按回车。确认成功并返回提示符后再继续。
 
-不要一次粘贴多行，串口可能丢字。分号后的命令在前一条报错时仍可能执行，遇到意外报错就停止操作。**丢字时不要按回车**，先清空当前行。长命令可展开逐条版，只输入未执行的命令。
+不要一次粘贴多行，串口可能丢字。分号后的命令在前一条报错时仍可能执行，遇到意外报错就停止操作。**丢字时不要按回车**，清空当前行后重新输入，核对无误再执行。
 
 接好串口后，选择[方式一：U 盘（推荐）](#方式一u-盘推荐)或[方式二：TFTP](#方式二tftp)。
 
@@ -154,19 +154,6 @@ setenv bootusb 'usb start && usbboot 44000000 0 && bootm 44000000'
 ```text
 setenv bootcmd 'run bootusb; bootipq' ; printenv bootcmd bootusb
 ```
-
-<details>
-<summary>逐条版（与上方二选一）</summary>
-
-```text
-setenv bootcmd 'run bootusb; bootipq'
-```
-
-```text
-printenv bootcmd bootusb
-```
-
-</details>
 
 第二次查询应显示以下两行（无需输入）：
 
@@ -218,23 +205,6 @@ DNS：      留空
 ```text
 setenv ipaddr 192.168.1.1 ; setenv serverip 192.168.1.10 ; tftpboot 0x44000000 initramfs-uImage.itb
 ```
-
-<details>
-<summary>逐条版（与上方二选一）</summary>
-
-```text
-setenv ipaddr 192.168.1.1
-```
-
-```text
-setenv serverip 192.168.1.10
-```
-
-```text
-tftpboot 0x44000000 initramfs-uImage.itb
-```
-
-</details>
 
 **② 核对传输结果**
 
