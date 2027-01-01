@@ -10,6 +10,19 @@ import test_record_contract
 
 
 class FeedProvenanceTests(unittest.TestCase):
+    def test_origin_must_match_active_feed(self):
+        fixture = test_record_contract.RecordContract()
+        for declared, valid in [('local.git;master', True), ('local/^abc123', True),
+                                ('other.git', False), ('local-other', False)]:
+            with self.subTest(url=declared), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                fixture.fixture(root)
+                (root / 'feeds.conf').write_text(f'src-git packages https://example.invalid/{declared}\n')
+                result = fixture.run_record(root)
+                errors = json.loads((root / 'record/diagnostics.json').read_text())['errors']
+                self.assertEqual(result.returncode == 0, valid, result.stderr)
+                self.assertEqual(errors, [] if valid else ['Git origin mismatch: feed/packages'])
+
     def test_configured_feed_cannot_be_silently_omitted(self):
         fixture = test_record_contract.RecordContract()
         for config in ('feeds.conf', 'feeds.conf.default'):
@@ -18,7 +31,7 @@ class FeedProvenanceTests(unittest.TestCase):
                     base = Path(tmp)
                     fixture.fixture(base)
                     (base / config).write_text(
-                        'src-git packages https://example.invalid/packages\n'
+                        'src-git packages https://example.invalid/local\n'
                         'src-git-full luci https://example.invalid/luci\n')
                     luci = base / 'feeds/luci'
                     if fault == 'missing-git':
@@ -49,7 +62,7 @@ class FeedProvenanceTests(unittest.TestCase):
                 subprocess.run(['git', '-C', str(packages), 'worktree', 'add', '-q',
                                 '--detach', str(base / 'feeds' / name)], check=True)
             (base / 'feeds.conf.default').write_text(''.join(
-                f'src-git{ "-full" if name == "luci" else ""} {name} https://example.invalid/{name}\n'
+                f'src-git{ "-full" if name == "luci" else ""} {name} https://example.invalid/local.git\n'
                 for name in names))
             for name in names:
                 (base / 'feeds' / (name + '.index')).symlink_to(name + '.tmp/.packageinfo')
@@ -70,7 +83,7 @@ class FeedProvenanceTests(unittest.TestCase):
             fixture.fixture(base)
             (base / 'feeds.conf').write_text(
                 '# src-git disabled https://example.invalid/disabled\n'
-                'src-git-full packages https://example.invalid/packages;stable\n')
+                'src-git-full packages https://example.invalid/local;stable\n')
             (base / 'feeds.conf.default').write_text('src-git absent https://example.invalid/absent\n')
             metadata = base / 'feeds/packages.tmp'
             metadata.mkdir()

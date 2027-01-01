@@ -418,8 +418,19 @@ def replay(base, pages, mode='fresh', *, sha='a'*40, git_env=None):
         (base/'timeout').write_text(f'#!/bin/bash\nexec "{timeout}" "$1" 0.5s "${{@:3}}"\n')
         (base/'timeout').chmod(0o755)
     (base/'rows').write_text(json.dumps(pages))
+    # Skip wall-clock backoff only in the verifier. Keep the real download timeout.
+    (base / 'sitecustomize.py').write_text(
+        'import sys, time\n'
+        'if sys.argv[0].endswith("/verify_release.py"):\n'
+        '    sleep = time.sleep\n'
+        '    def record(delay):\n'
+        '        if sys._getframe(1).f_globals.get("__name__") != "__main__": return sleep(delay)\n'
+        '        print("fixture backoff:", delay, file=sys.stderr)\n'
+        '    time.sleep = record\n')
+    pythonpath = str(base) + os.pathsep + os.environ.get('PYTHONPATH', '')
     result = subprocess.run(['bash','-e','-c',step('Publish firmware and prune releases')['run']],
         cwd=base, env=dict(os.environ, PATH=str(base)+':'+os.environ['PATH'], STUB_ROOT=str(base),
+                          PYTHONPATH=pythonpath,
                           CASE=mode, GITHUB_SHA=sha, GITHUB_REPOSITORY='fixture/repo', GH_TOKEN='fixture-release-token',
                           RUNNER_TEMP=str(base),
                           FIXTURE_RELEASE_IDS=json.dumps(RELEASE_IDS), FIXTURE_OLD_MX4200=OLD_MX4200,
@@ -510,6 +521,7 @@ class DualPublicationTests(unittest.TestCase):
                     end = calls.index(creates[0]) if creates else len(calls)
                     checks = calls[calls.index(pushes[0]) + 1:end]
                     attempts = {'pair-lag': 2, 'peer-lag': 2, 'created-invisible': 5}.get(mode, 1)
+                    self.assertEqual(result.stderr.count('fixture backoff:'), attempts - 1)
                     for ref in refs[:1] if mode == 'existing-lost' else refs:
                         read = ['api', REF_ENDPOINT + ref.removeprefix('refs/tags/')]
                         if ref in missing:

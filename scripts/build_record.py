@@ -120,7 +120,7 @@ def collect(source, destination, *, require_device_manifests=False):
             errors.append(f'Copy failed: {path}: {exc}')
             return False
 
-    def revision(label, path):
+    def revision(label, path, expected=None):
         try:
             top = subprocess.check_output(['git', '-C', str(path), 'rev-parse', '--show-toplevel'], text=True).rstrip('\n')
             if Path(top) != path.resolve():
@@ -129,6 +129,8 @@ def collect(source, destination, *, require_device_manifests=False):
             url = subprocess.check_output(['git', '-C', str(path), 'remote', 'get-url', 'origin'], text=True).strip()
             if not re.fullmatch(r'[0-9a-f]{40}', sha) or not url:
                 raise ValueError('invalid revision')
+            if expected is not None and url.rstrip('/').removesuffix('.git') != expected:
+                errors.append('Git origin mismatch: ' + label)
             revisions.append(dict(name=label, url=url, sha=sha))
         except (OSError, ValueError, subprocess.CalledProcessError):
             errors.append('Git revision unavailable: ' + label)
@@ -154,10 +156,20 @@ def collect(source, destination, *, require_device_manifests=False):
     feed_config = source / 'feeds.conf'
     if not feed_config.exists():
         feed_config = source / 'feeds.conf.default'
+    origins = {}
     if feed_config.exists():
         try:
-            feeds.update(re.findall(r'^\s*src-git(?:-full)?\s+([\w-]+)\s+',
-                                    feed_config.read_text(), re.M))
+            for line in feed_config.read_text().splitlines():
+                fields = line.split('#', 1)[0].split()
+                if not fields or fields[0] not in ('src-git', 'src-git-full'):
+                    continue
+                if len(fields) < 3 or not re.fullmatch(r'[\w-]+', fields[1]) or fields[1] in origins:
+                    errors.append('Invalid or duplicate Git feed declaration')
+                    continue
+                # scripts/feeds appends ;branch or ^commit to the clone URL.
+                url = re.split('[;^]', fields[2], maxsplit=1)[0]
+                origins[fields[1]] = url.rstrip('/').removesuffix('.git')
+            feeds.update(origins)
         except OSError as exc:
             errors.append(f'Feed configuration unavailable: {exc}')
     if not feeds:
@@ -168,7 +180,7 @@ def collect(source, destination, *, require_device_manifests=False):
         if not (feed / '.git').exists():
             errors.append('Git revision unavailable: feed/' + name)
         else:
-            revision('feed/' + name, feed)
+            revision('feed/' + name, feed, origins.get(name))
     config_copied = copy(source / '.config', 'final.config')
     provenance = source / '.external-packages/provenance.json'
     copy(provenance, 'external-packages.json')

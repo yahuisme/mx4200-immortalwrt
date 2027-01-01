@@ -233,7 +233,7 @@ Close Tftpd64, restore automatic IP and DNS settings on the Ethernet adapter and
 ### Install the firmware in LuCI
 
 1. Connect directly to a LAN port with automatic IP and DNS settings. Sign in to the temporary system at `192.168.1.1` as `root` with a blank password.
-2. Under **Status → Overview**, check for `Linksys HomeWRK` and the official stable version listed on the release page. This confirms which image booted, not the hardware identity. Stop if either value differs.
+2. Under **Status → Overview**, check for `Linksys HomeWRK`, the official stable version listed on the release page, and the notice **System running in recovery (initramfs) mode.** If the notice is missing or either value differs, **do not flash**. The model and version alone cannot rule out a fallback to the installed system.
 3. If you booted from USB, **remove the USB drive now** so the router does not boot back into the temporary system.
 4. Under **System → Backup / Flash Firmware**, upload the HomeWRK `squashfs-sysupgrade.bin`.
 5. **Do not keep settings.** Clear the option if shown. Never force a failed validation. Confirm only after validation succeeds, then wait for the automatic restart without disconnecting power.
