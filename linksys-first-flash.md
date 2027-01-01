@@ -109,7 +109,11 @@ TTL 接线：  GND     RX      不接    TX
 
 路由器暂不通电。
 
-**以下命令仅在原厂 U-Boot 串口中执行，不使用 SSH。** 逐条复制，不带换行。核对回显后按回车，确认成功并返回提示符后再输入下一条。丢字或意外报错时停止操作。
+**以下命令仅在原厂 U-Boot 串口中执行，不使用 SSH。**
+
+**一次复制一个命令框，不带换行。** 在 PuTTY 中右键粘贴，核对整行回显后按回车。确认成功并返回提示符后再继续。
+
+不要一次粘贴多行，串口可能丢字。分号后的命令在前一条报错时仍可能执行，遇到意外报错就停止操作。**丢字时不要按回车**，先清空当前行。长命令可展开逐条版，只输入未执行的命令。
 
 接好串口后，选择[方式一：U 盘（推荐）](#方式一u-盘推荐)或[方式二：TFTP](#方式二tftp)。
 
@@ -141,11 +145,18 @@ printenv bootcmd bootusb
 
 首次查询须同时看到 `bootcmd=bootipq` 和 `"bootusb" not defined`。已有其他设置或环境校验失败时，停止操作。
 
-**② 设置并复查**
+**② 设置并复查** 先设置 `bootusb`，再设置 `bootcmd` 并显示两项结果。
 
 ```text
 setenv bootusb 'usb start && usbboot 44000000 0 && bootm 44000000'
 ```
+
+```text
+setenv bootcmd 'run bootusb; bootipq' ; printenv bootcmd bootusb
+```
+
+<details>
+<summary>逐条版（与上方二选一）</summary>
 
 ```text
 setenv bootcmd 'run bootusb; bootipq'
@@ -155,12 +166,14 @@ setenv bootcmd 'run bootusb; bootipq'
 printenv bootcmd bootusb
 ```
 
+</details>
+
 第二次查询应显示以下两行（无需输入）：
 
 - `bootcmd=run bootusb; bootipq`
 - `bootusb=usb start && usbboot 44000000 0 && bootm 44000000`
 
-**③ 两行完全一致才保存。** 保存期间不要断电，保存失败不要重启。
+**③ 设置时无报错且两行完全一致才保存。** 保存期间不要断电，保存失败不要重启。
 
 ```text
 saveenv
@@ -203,6 +216,13 @@ DNS：      留空
 **① 设置临时 IP 并下载镜像。** 不要执行 `saveenv`。
 
 ```text
+setenv ipaddr 192.168.1.1 ; setenv serverip 192.168.1.10 ; tftpboot 0x44000000 initramfs-uImage.itb
+```
+
+<details>
+<summary>逐条版（与上方二选一）</summary>
+
+```text
 setenv ipaddr 192.168.1.1
 ```
 
@@ -214,13 +234,15 @@ setenv serverip 192.168.1.10
 tftpboot 0x44000000 initramfs-uImage.itb
 ```
 
+</details>
+
 **② 核对传输结果**
 
 - Tftpd64 请求名：`initramfs-uImage.itb`
 - 串口加载地址：`0x44000000`
 - `Bytes transferred`：与文件属性中「大小」的字节数一致
 
-**三项都相符且已返回 U-Boot 提示符，才执行下条命令。** [下载失败或一直显示 T？](#遇到问题)
+**全程无报错、三项都相符且已返回 U-Boot 提示符，才执行下条命令。** [下载失败或一直显示 T？](#遇到问题)
 
 ```text
 bootm 0x44000000

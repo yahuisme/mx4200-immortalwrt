@@ -109,7 +109,11 @@ Flow control:    None
 
 Keep the router off.
 
-**Run the following commands only in the stock U-Boot serial console, not over SSH.** Copy one line at a time without a trailing newline. Check the echoed command before pressing Enter. Wait for success and the prompt before continuing. Stop if characters are missing or an unexpected error appears.
+**Run the following commands only in the stock U-Boot serial console, not over SSH.**
+
+**Copy one command box at a time without a trailing newline.** Right-click in PuTTY to paste. Check the entire echoed line before pressing Enter. Wait for success and the prompt before continuing.
+
+Pasting multiple lines can drop characters. Commands separated by semicolons can continue after an error. **If characters are missing, do not press Enter.** Clear the line. For long commands, expand the alternative below the block. Skip commands already completed. Stop on any unexpected error.
 
 After wiring, follow [Option A: USB (recommended)](#option-a-usb-recommended) or [Option B: TFTP](#option-b-tftp).
 
@@ -141,11 +145,18 @@ printenv bootcmd bootusb
 
 The first check must show both `bootcmd=bootipq` and `"bootusb" not defined`. Stop if the settings differ or the environment checksum fails.
 
-**2. Set and verify the boot commands.**
+**2. Set and verify the boot commands.** Set `bootusb` first, then set `bootcmd` and display both values.
 
 ```text
 setenv bootusb 'usb start && usbboot 44000000 0 && bootm 44000000'
 ```
+
+```text
+setenv bootcmd 'run bootusb; bootipq' ; printenv bootcmd bootusb
+```
+
+<details>
+<summary>Alternative: enter one command at a time</summary>
 
 ```text
 setenv bootcmd 'run bootusb; bootipq'
@@ -155,12 +166,14 @@ setenv bootcmd 'run bootusb; bootipq'
 printenv bootcmd bootusb
 ```
 
+</details>
+
 The second check must show both lines below. These are outputs, not commands:
 
 - `bootcmd=run bootusb; bootipq`
 - `bootusb=usb start && usbboot 44000000 0 && bootm 44000000`
 
-**3. Save only if both lines match exactly.** Keep power connected. Do not restart if saving fails.
+**3. Save only if step 2 reported no errors and both lines match exactly.** Keep power connected. Do not restart if saving fails.
 
 ```text
 saveenv
@@ -203,6 +216,13 @@ DNS:             Leave blank
 **Set temporary IP addresses and download the image.** Do not run `saveenv`.
 
 ```text
+setenv ipaddr 192.168.1.1 ; setenv serverip 192.168.1.10 ; tftpboot 0x44000000 initramfs-uImage.itb
+```
+
+<details>
+<summary>Alternative: enter one command at a time</summary>
+
+```text
 setenv ipaddr 192.168.1.1
 ```
 
@@ -214,13 +234,15 @@ setenv serverip 192.168.1.10
 tftpboot 0x44000000 initramfs-uImage.itb
 ```
 
+</details>
+
 **Check the transfer.**
 
 - Requested filename in Tftpd64: `initramfs-uImage.itb`
 - Load address in the serial console: `0x44000000`
 - `Bytes transferred`: exactly the byte count shown under **Size** in the local file's properties
 
-**Run the next command only if all three match and the U-Boot prompt has returned.** [Transfer failed or repeated T messages?](#troubleshooting)
+**Run the next command only if there were no errors, all three items match and the U-Boot prompt has returned.** [Transfer failed or repeated T messages?](#troubleshooting)
 
 ```text
 bootm 0x44000000
