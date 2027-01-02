@@ -87,6 +87,7 @@ def validate_device_manifest(data, board, external):
     if forbidden:
         raise ValueError('forbidden packages: ' + ', '.join(sorted(forbidden)))
     missing = {'curl', 'kmod-tcp-bbr', 'luci-base', 'luci-i18n-base-zh-cn', 'luci-mod-system',
+               'luci-app-easymesh', 'luci-i18n-easymesh-zh-cn', 'prplmesh-easymesh',
                'cpufreq', 'etherwake', 'ttyd', 'luci-app-cpufreq', 'luci-app-wol', 'luci-app-ttyd'}.difference(names)
     if missing:
         raise ValueError('missing standard packages: ' + ', '.join(sorted(missing)))

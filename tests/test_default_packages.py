@@ -13,6 +13,17 @@ class DefaultPackageTests(unittest.TestCase):
             self.assertEqual(re.findall(rf'(?m)^CONFIG_PACKAGE_{package}=(.*)$', recipe), ['y'], package)
         self.assertIn('CONFIG_PACKAGE_sing-box=n', recipe.splitlines())
 
+    def test_easymesh_is_built_in(self):
+        recipe = (Path(__file__).resolve().parents[1] / 'user/default/config.diff').read_text()
+        config = 'CONFIG_MODULE_DEFAULT_driver=y\nCONFIG_PACKAGE_driver=y\n' + recipe
+        check(config, '', recipe)
+        for package in ('luci-app-easymesh', 'luci-i18n-easymesh-zh-cn', 'prplmesh-easymesh'):
+            symbol = 'CONFIG_PACKAGE_' + package
+            self.assertEqual(recipe.splitlines().count(symbol + '=y'), 1, package)
+            for invalid in ('', symbol + '=n', symbol + '=m'):
+                with self.subTest(package=package, invalid=invalid), self.assertRaisesRegex(ValueError, package):
+                    check(config.replace(symbol + '=y', invalid), '', recipe)
+
     def test_missing_and_disabled_defaults_fail(self):
         for value in ('', 'CONFIG_PACKAGE_kmod-hci-uart=n\n', '# CONFIG_PACKAGE_kmod-hci-uart is not set\n'):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'kmod-hci-uart'):

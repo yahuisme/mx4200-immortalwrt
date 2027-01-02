@@ -40,6 +40,11 @@ NATIVE_PAYLOAD = {
     'luci-i18n-base-zh-cn': ('usr/lib/lua/luci/i18n/base.zh-cn.lmo', 0o644),
     'luci-mod-system': ('www/luci-static/resources/view/system/flash.js', 0o644),
 }
+SNAPSHOT_PAYLOAD = NATIVE_PAYLOAD | {
+    'luci-app-easymesh': ('www/luci-static/resources/view/easymesh.js', 0o644),
+    'luci-i18n-easymesh-zh-cn': ('usr/lib/lua/luci/i18n/easymesh.zh-cn.lmo', 0o644),
+    'prplmesh-easymesh': ('etc/init.d/prplmesh', 0o755),
+}
 PROXY_PAYLOAD = {
     'usr/libexec/ip-full': 0o755,
     'etc/init.d/homeproxy': 0o755,
@@ -592,7 +597,7 @@ class ExternalPackageTests(unittest.TestCase):
             common = root / 'root.orig-test'
             db = common / 'lib/apk/db/installed'
             db.parent.mkdir(parents=True)
-            common_packages = ('base-files', 'kmod-tcp-bbr', *NATIVE_PAYLOAD)
+            common_packages = ('base-files', 'kmod-tcp-bbr', *SNAPSHOT_PAYLOAD)
             advanced_packages = ('luci-i18n-advanced-reboot-zh-cn', app)
             (root / 'homewrk-db').write_text(''.join(
                 f'P:{package}\nV:1\n\n' for package in common_packages))
@@ -603,7 +608,7 @@ class ExternalPackageTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('native fixture\n')
             snapshot_payload(common)
-            for name, mode in NATIVE_PAYLOAD.values():
+            for name, mode in SNAPSHOT_PAYLOAD.values():
                 path = common / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('native fixture\n')
@@ -649,7 +654,9 @@ class ExternalPackageTests(unittest.TestCase):
                              {name + '.manifest' for name in ('linksys_homewrk', 'linksys_mx4200v1',
                                                               'linksys_mx4200v2', 'linksys_mx4300')})
             def expected_manifest(packages):
-                return ''.join(f'{package} - 1\n' for package in sorted(packages)) + 'native-extra - 2.0~new-r1\n'
+                versions = dict.fromkeys(packages, '1')
+                versions['native-extra'] = '2.0~new-r1'
+                return ''.join(f'{p} - {v}\n' for p, v in sorted(versions.items()))
 
             self.assertEqual((manifests / 'linksys_homewrk.manifest').read_text(),
                              expected_manifest(common_packages))
@@ -667,7 +674,7 @@ class ExternalPackageTests(unittest.TestCase):
             self.assertIn('Missing BBR package: kmod-tcp-bbr', result.stderr)
             self.assertEqual(self.tree(manifests), before)
             for name, diagnostic in (*((name, 'Invalid standard firmware file')
-                                       for name, _ in NATIVE_PAYLOAD.values()),
+                                       for name, _ in SNAPSHOT_PAYLOAD.values()),
                                      (DISTFEEDS, 'Invalid official APK repository file'),
                                      (BBR_SYSCTL, 'Invalid BBR default file'),
                                      (BBR_AUTOLOAD, 'Invalid BBR autoload file'),
@@ -1071,7 +1078,7 @@ class ExternalPackageTests(unittest.TestCase):
             root = Path(tmp)
             packages = [dict(name=name, version='fixture-version', repository=tag)
                         for tag, repo in module.REPOSITORIES.items() for name in repo['packages']]
-            installed = {name: 'fixture-version' for name in (*SOURCE_PACKAGES, *CPU_PACKAGES, *NATIVE_PAYLOAD)}
+            installed = {name: 'fixture-version' for name in (*SOURCE_PACKAGES, *CPU_PACKAGES, *SNAPSHOT_PAYLOAD)}
             installed.update({row['name']: row['version'] for row in packages})
             def write_installed():
                 (root / 'lib/apk/db/installed').write_text(''.join(
@@ -1096,7 +1103,7 @@ class ExternalPackageTests(unittest.TestCase):
                 keys.append(dict(name=tag, key_sha256=pin))
             for name in RUNTIME_FILES + CPU_FILES:
                 put(name)
-            for name, mode in NATIVE_PAYLOAD.values():
+            for name, mode in SNAPSHOT_PAYLOAD.values():
                 put(name).chmod(mode)
             core = put('usr/bin/sing-box', b'not a compiled core; never executed\n')
             core.chmod(0o755)
@@ -1113,7 +1120,7 @@ class ExternalPackageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'runtime signing key'):
                 module.verify_root(root, provenance)
             module.REPOSITORIES[tag]['key_sha256'] = pin
-            for name, mode in NATIVE_PAYLOAD.values():
+            for name, mode in SNAPSHOT_PAYLOAD.values():
                 path = root / name
                 with self.subTest(missing=name):
                     path.unlink()

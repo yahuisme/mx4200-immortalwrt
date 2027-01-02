@@ -36,7 +36,8 @@ def write_device_manifests_fixture(base):
                                                     'cpufreq', 'etherwake', 'ttyd', 'luci-app-cpufreq',
                                                     'luci-app-wol', 'luci-app-ttyd',
                                                     'luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn',
-                                                    'sing-box-tiny'))]
+                                                    'sing-box-tiny', 'luci-app-easymesh',
+                                                    'luci-i18n-easymesh-zh-cn', 'prplmesh-easymesh'))]
         if board != 'linksys_homewrk':
             rows.extend(('luci-app-advanced-reboot - 1-r1\n',
                          'luci-i18n-advanced-reboot-zh-cn - 1-r1\n'))
@@ -84,6 +85,9 @@ docker() { [ "$*" = 'stop DK' ]; }
                 ('missing-luci-mod-system', 'missing standard packages: luci-mod-system'),
                 ('missing-ttyd', 'missing standard packages: ttyd'),
                 ('missing-luci-app-wol', 'missing standard packages: luci-app-wol'),
+                ('missing-luci-app-easymesh', 'missing standard packages: luci-app-easymesh'),
+                ('missing-luci-i18n-easymesh-zh-cn', 'missing standard packages: luci-i18n-easymesh-zh-cn'),
+                ('missing-prplmesh-easymesh', 'missing standard packages: prplmesh-easymesh'),
                 ('missing-cpufreq', 'missing standard packages: cpufreq'),
                 ('usteer', 'forbidden packages: usteer'),
                 ('missing-ip-full', 'missing native proxy packages: ip-full'),

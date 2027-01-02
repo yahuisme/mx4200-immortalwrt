@@ -10,7 +10,7 @@ URL = 'https://github.com/yahuisme/packages.git'
 
 
 class HomeProxySource(unittest.TestCase):
-    def test_import_replaces_only_proxy_links_and_records_source(self):
+    def test_import_replaces_only_selected_links_and_records_source(self):
         for fault in ('', 'missing-recipe', 'clone', 'curl-drift'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -35,7 +35,9 @@ endef
                 if fault == 'curl-drift':
                     original = original.replace(deps, '+other')
                 curl.write_text(original)
-                sources = [('luci-app-homeproxy', 'luci', 'luci-app-homeproxy'),
+                sources = [('luci-app-easymesh', 'luci', 'luci-app-easymesh'),
+                           ('prplmesh-easymesh', 'packages', 'prplmesh-easymesh'),
+                           ('luci-app-homeproxy', 'luci', 'luci-app-homeproxy'),
                            ('sing-box', 'packages', 'sing-box-tiny')]
                 for official, feed, custom in sources:
                     recipe = build / 'feeds' / feed / official

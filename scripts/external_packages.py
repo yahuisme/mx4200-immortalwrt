@@ -439,6 +439,9 @@ def verify_snapshot_payload(root, installed):
 
 def verify_standard_payload(root, installed):
     for package, name, required_mode in (
+        ('luci-app-easymesh', 'www/luci-static/resources/view/easymesh.js', 0o444),
+        ('luci-i18n-easymesh-zh-cn', 'usr/lib/lua/luci/i18n/easymesh.zh-cn.lmo', 0o444),
+        ('prplmesh-easymesh', 'etc/init.d/prplmesh', 0o555),
         ('curl', 'usr/bin/curl', 0o555),
         ('luci-base', 'www/cgi-bin/luci', 0o555),
         ('luci-i18n-base-zh-cn', 'usr/lib/lua/luci/i18n/base.zh-cn.lmo', 0o444),
