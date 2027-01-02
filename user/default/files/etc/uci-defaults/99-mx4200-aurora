@@ -10,9 +10,12 @@ mx_defaults_begin aurora aurora
 # Do not create or reset an unknown schema, or apply presets on a later boot.
 [ "$(mx_uci get aurora.theme)" = 'aurora' ] || exit 1
 mx_uci get aurora.theme.nav_type >/dev/null || exit 1
-mx_uci get aurora.theme.struct_radius_base >/dev/null || exit 1
+# Aurora Config 1.3 omits default struct_* options in a fresh v7 section.
+mx_uci get aurora.theme.struct_radius_base >/dev/null ||
+    [ "$(mx_uci get aurora.theme.config_version)" = '7' ] || exit 1
 
-# Only these two first-install preferences differ from the official template.
+# Prefer the client's local font, with Aurora's system fallback stack.
 mx_uci set aurora.theme.nav_type='sidebar' || exit 1
 mx_uci set aurora.theme.struct_radius_base='0.125rem' || exit 1
+mx_uci set aurora.theme.struct_font_sans='"Noto Sans SC", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif' || exit 1
 mx_defaults_commit aurora || exit 1
