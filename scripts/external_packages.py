@@ -16,7 +16,7 @@ REPOSITORIES = {
     'eamonxg': {
         'url': 'https://openwrt.eamonxg.fun/snapshots/apk',
         'key': 'https://openwrt.eamonxg.fun/eamonxg.pem',
-        'key_sha256': 'b1ca40fd0362f7975e67d328d20a06e5e33a83bfa397cd3dc66251c05bef9354',
+        'key_sha256': 'c90892d19e74d8d46aaed82a1850d3024b2ef020b2f84ef0c79099fb2bdb6606',
         'packages': ['luci-theme-aurora', 'luci-app-aurora-config', 'luci-i18n-aurora-config-zh-cn'],
     },
 }

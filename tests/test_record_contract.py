@@ -32,7 +32,7 @@ def external_provenance_fixture():
         'architecture': 'aarch64_cortex-a53',
         'repositories': [dict(name=name, url='https://openwrt.eamonxg.fun/snapshots/apk',
                               index_sha256='a' * 64,
-                              key_sha256='b1ca40fd0362f7975e67d328d20a06e5e33a83bfa397cd3dc66251c05bef9354')
+                              key_sha256='c90892d19e74d8d46aaed82a1850d3024b2ef020b2f84ef0c79099fb2bdb6606')
                          for name in packages],
         'packages': [dict(name=name, version='1.0-fixture-r1',
                           arch='noarch',
