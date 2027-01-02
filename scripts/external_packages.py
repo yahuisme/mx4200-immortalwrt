@@ -22,7 +22,7 @@ REPOSITORIES = {
 }
 ARCH = 'aarch64_cortex-a53'
 RUNTIME_FEEDS = 'etc/apk/repositories.d/customfeeds.list'
-NATIVE_PROXY_PACKAGES = frozenset(('luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn',
+NATIVE_PROXY_PACKAGES = frozenset(('luci-app-easyproxy', 'luci-i18n-easyproxy-zh-cn',
                                    'sing-box-tiny', 'kmod-tun', 'kmod-inet-diag', 'kmod-nft-tproxy', 'ip-full'))
 DEVICE_ROOTFS_PREPARE = '\t$(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR)/files)\n'
 FORMAL_BOARDS = ('linksys_homewrk', 'linksys_mx4200v1', 'linksys_mx4200v2', 'linksys_mx4300')
@@ -399,30 +399,30 @@ def verify_snapshot_payload(root, installed):
     require_payload(root, autoload, 0o444, 'BBR autoload')
     if (root / autoload).read_bytes() != b'tcp_bbr\n':
         raise ValueError('Missing native BBR autoload: ' + autoload)
-    acl_name = 'usr/share/rpcd/acl.d/luci-app-homeproxy.json'
+    acl_name = 'usr/share/rpcd/acl.d/luci-app-easyproxy.json'
     for name, mode in (
         ('usr/libexec/ip-full', 0o555),
-        ('etc/init.d/homeproxy', 0o555),
-        ('etc/homeproxy/scripts/generate_client.uc', 0o555),
-        ('etc/homeproxy/scripts/generate_server.uc', 0o555),
-        ('usr/share/rpcd/ucode/luci.homeproxy', 0o444),
+        ('etc/init.d/easyproxy', 0o555),
+        ('etc/easyproxy/scripts/generate_client.uc', 0o555),
+        ('etc/easyproxy/scripts/generate_server.uc', 0o555),
+        ('usr/share/rpcd/ucode/luci.easyproxy', 0o444),
         (acl_name, 0o444),
     ):
-        require_payload(root, name, mode, 'HomeProxy runtime')
+        require_payload(root, name, mode, 'EasyProxy runtime')
     try:
         acl = json.loads((root / acl_name).read_text())
-        methods = acl['luci-app-homeproxy']['read']['ubus']['luci.homeproxy']
+        methods = acl['luci-app-easyproxy']['read']['ubus']['luci.easyproxy']
     except (ValueError, KeyError, TypeError):
         methods = None
     if not isinstance(methods, list) or 'singbox_get_features' not in methods:
-        raise ValueError('Missing HomeProxy feature RPC permission: ' + acl_name)
+        raise ValueError('Missing EasyProxy feature RPC permission: ' + acl_name)
     for name, target in (('sbin/ip', '/usr/libexec/ip-full'),
-                         ('etc/rc.d/S99homeproxy', '../init.d/homeproxy'),
-                         ('etc/rc.d/K10homeproxy', '../init.d/homeproxy')):
+                         ('etc/rc.d/S99easyproxy', '../init.d/easyproxy'),
+                         ('etc/rc.d/K10easyproxy', '../init.d/easyproxy')):
         path = root / name
         # Check root-relative link text, never resolve an absolute link on the builder.
         if not path.is_symlink() or os.readlink(path) != target:
-            raise ValueError('Invalid HomeProxy runtime link: ' + name)
+            raise ValueError('Invalid EasyProxy runtime link: ' + name)
     name = 'etc/apk/repositories.d/distfeeds.list'
     require_payload(root, name, 0o444, 'official APK repository')
     active = (root / name).read_text().splitlines()
@@ -467,10 +467,10 @@ def verify_root(root, provenance):
     for name in sorted(NATIVE_PROXY_PACKAGES):
         if not installed.get(name):
             raise ValueError('Missing source-built proxy package: ' + name)
-    for name in ('etc/config/homeproxy', 'usr/share/luci/menu.d/luci-app-homeproxy.json',
-                 'usr/lib/lua/luci/i18n/homeproxy.zh-cn.lmo'):
+    for name in ('etc/config/easyproxy', 'usr/share/luci/menu.d/luci-app-easyproxy.json',
+                 'usr/lib/lua/luci/i18n/easyproxy.zh-cn.lmo'):
         if not (root / name).is_file() or not (root / name).stat().st_size:
-            raise ValueError('Missing HomeProxy runtime file: ' + name)
+            raise ValueError('Missing EasyProxy runtime file: ' + name)
     core = root / 'usr/bin/sing-box'
     if core.is_symlink() or not core.is_file() or not core.stat().st_size or not os.access(core, os.X_OK):
         raise ValueError('Missing executable sing-box core')

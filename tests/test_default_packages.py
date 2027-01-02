@@ -7,9 +7,9 @@ from scripts.check_defaults import check
 
 
 class DefaultPackageTests(unittest.TestCase):
-    def test_homeproxy_tiny_and_tun_are_required(self):
+    def test_easyproxy_tiny_and_tun_are_required(self):
         recipe = (Path(__file__).resolve().parents[1] / 'user/default/config.diff').read_text()
-        for package in ('luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box-tiny', 'kmod-tun', 'ip-full'):
+        for package in ('luci-app-easyproxy', 'luci-i18n-easyproxy-zh-cn', 'sing-box-tiny', 'kmod-tun', 'ip-full'):
             self.assertEqual(re.findall(rf'(?m)^CONFIG_PACKAGE_{package}=(.*)$', recipe), ['y'], package)
         self.assertIn('CONFIG_PACKAGE_sing-box=n', recipe.splitlines())
 
@@ -146,7 +146,7 @@ class DefaultPackageTests(unittest.TestCase):
             (build / 'tmp/.packageinfo').write_text('')
             config = 'CONFIG_MODULE_DEFAULT_driver=y\nCONFIG_PACKAGE_driver=m\n' + requested
             for fault in ('', 'missing-app', 'missing-curl', 'excluded-module', 'missing-v2',
-                          'missing-rootfs', 'missing-homeproxy', 'missing-tiny', 'missing-translation',
+                          'missing-rootfs', 'missing-easyproxy', 'missing-tiny', 'missing-translation',
                           'missing-cpu-ui', 'missing-tun', 'missing-ip-full', 'full-core'):
                 broken = config
                 if fault == 'missing-app':
@@ -159,9 +159,9 @@ class DefaultPackageTests(unittest.TestCase):
                         ('missing-v2', 'TARGET_DEVICE_qualcommax_ipq807x_DEVICE_linksys_mx4200v2'),
                         ('missing-rootfs', 'TARGET_PER_DEVICE_ROOTFS'),
                         ('missing-cpu-ui', 'PACKAGE_luci-app-cpufreq'),
-                        ('missing-homeproxy', 'PACKAGE_luci-app-homeproxy'),
+                        ('missing-easyproxy', 'PACKAGE_luci-app-easyproxy'),
                         ('missing-tiny', 'PACKAGE_sing-box-tiny'),
-                        ('missing-translation', 'PACKAGE_luci-i18n-homeproxy-zh-cn'),
+                        ('missing-translation', 'PACKAGE_luci-i18n-easyproxy-zh-cn'),
                         ('missing-tun', 'PACKAGE_kmod-tun'),
                         ('missing-ip-full', 'PACKAGE_ip-full')):
                     if fault == name:

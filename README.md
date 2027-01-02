@@ -30,7 +30,7 @@ HomeWRK 首装需拆机接 TTL。部分贴有 HomeWRK 标签的设备实际为 M
 | 应用 | 功能 |
 | --- | --- |
 | [EasyMesh](https://github.com/yahuisme/packages/tree/main/luci-app-easymesh) | 配置主路由和子路由，查看回程连接，默认关闭 |
-| [HomeProxy](https://github.com/yahuisme/packages/tree/main/luci-app-homeproxy) | 管理代理连接，内置 sing-box-tiny，需自行配置 |
+| [EasyProxy](https://github.com/yahuisme/packages/tree/main/luci-app-easyproxy) | 管理代理连接，内置 sing-box-tiny，需自行配置 |
 | 高级重启 | MX4200 v1 / v2 和 MX4300 可切换启动分区；HomeWRK 不支持在原生 LuCI 中切换 |
 | CPU 性能 | 调整 CPU 调频策略 |
 | Aurora 配置 | 调整主题和界面设置 |

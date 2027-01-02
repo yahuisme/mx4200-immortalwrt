@@ -1,6 +1,6 @@
 {
   "description": "Source metadata contract, not installed-image or APK signature evidence. Full package menu files are captured from the exact Git revisions below, never firmware overlays. Aurora menu metadata belongs to System and is checked separately by signed APK runtime tests.",
-  "scope": "Profile-selected source package menus: HomeProxy, ttyd, wol, advanced-reboot and official LuCI base/modules/firewall/package-manager.",
+  "scope": "Profile-selected source package menus: ttyd, wol, advanced-reboot and official LuCI base/modules/firewall/package-manager.",
   "menus": {
     "luci-app-advanced-reboot.json": {
       "repository": "https://github.com/immortalwrt/luci",
@@ -15,13 +15,6 @@
       "path": "applications/luci-app-firewall/root/usr/share/luci/menu.d/luci-app-firewall.json",
       "sha256": "6af5ecc3f9243900a55cca5b8625656e3f8d6318b512121652617ab8d61bdd38",
       "text": "{\n\t\"admin/network/firewall\": {\n\t\t\"title\": \"Firewall\",\n\t\t\"order\": 60,\n\t\t\"action\": {\n\t\t\t\"type\": \"alias\",\n\t\t\t\"path\": \"admin/network/firewall/zones\"\n\t\t},\n\t\t\"depends\": {\n\t\t\t\"acl\": [ \"luci-app-firewall\" ],\n\t\t\t\"fs\": { \"/sbin/fw3\": \"executable\" },\n\t\t\t\"uci\": { \"firewall\": true }\n\t\t}\n\t},\n\n\t\"admin/network/firewall/zones\": {\n\t\t\"title\": \"General Settings\",\n\t\t\"order\": 10,\n\t\t\"action\": {\n\t\t\t\"type\": \"view\",\n\t\t\t\"path\": \"firewall/zones\"\n\t\t}\n\t},\n\n\t\"admin/network/firewall/forwards\": {\n\t\t\"title\": \"Port Forwards\",\n\t\t\"order\": 20,\n\t\t\"action\": {\n\t\t\t\"type\": \"view\",\n\t\t\t\"path\": \"firewall/forwards\"\n\t\t}\n\t},\n\n\t\"admin/network/firewall/rules\": {\n\t\t\"title\": \"Traffic Rules\",\n\t\t\"order\": 30,\n\t\t\"action\": {\n\t\t\t\"type\": \"view\",\n\t\t\t\"path\": \"firewall/rules\"\n\t\t}\n\t},\n\n\t\"admin/network/firewall/snats\": {\n\t\t\"title\": \"NAT Rules\",\n\t\t\"order\": 40,\n\t\t\"action\": {\n\t\t\t\"type\": \"view\",\n\t\t\t\"path\": \"firewall/snats\"\n\t\t}\n\t},\n\n\t\"admin/network/firewall/ipsets\": {\n\t\t\"title\": \"IP Sets\",\n\t\t\"order\": 45,\n\t\t\"action\": {\n\t\t\t\"type\": \"view\",\n\t\t\t\"path\": \"firewall/ipsets\"\n\t\t}\n\t},\n\n\t\"admin/network/firewall/custom\": {\n\t\t\"title\": \"Custom Rules\",\n\t\t\"order\": 50,\n\t\t\"action\": {\n\t\t\t\"type\": \"view\",\n\t\t\t\"path\": \"firewall/custom\"\n\t\t},\n\t\t\"depends\": {\n\t\t\t\"fs\": { \"/usr/share/fw3/helpers.conf\": \"file\" }\n\t\t}\n\t}\n}\n"
-    },
-    "luci-app-homeproxy.json": {
-      "repository": "https://github.com/yahuisme/packages",
-      "revision": "0910425e50a9caaf60073b80acd8bde404a118e7",
-      "path": "luci-app-homeproxy/root/usr/share/luci/menu.d/luci-app-homeproxy.json",
-      "sha256": "4b1738f2c382cb3bfb4dde3dedda55b97da121e76b989691c78973fbd8943d78",
-      "text": "{\n\t\"admin/services/homeproxy\": {\n\t\t\"title\": \"HomeProxy\",\n\t\t\"order\": 10,\n\t\t\"action\": {\n\t\t\t\"type\": \"firstchild\"\n\t\t},\n\t\t\"depends\": {\n\t\t\t\"acl\": [ \"luci-app-homeproxy\" ],\n\t\t\t\"uci\": { \"homeproxy\": true }\n\t\t}\n\t},\n\t\"admin/services/homeproxy/client\": {\n\t\t\"title\": \"Client Settings\",\n\t\t\"order\": 10,\n\t\t\"action\": {\n\t\t\t\"type\": \"view\",\n\t\t\t\"path\": \"homeproxy/client\"\n\t\t}\n\t},\n\t\"admin/services/homeproxy/node\": {\n\t\t\"title\": \"Node Settings\",\n\t\t\"order\": 15,\n\t\t\"action\": {\n\t\t\t\"type\": \"view\",\n\t\t\t\"path\": \"homeproxy/node\"\n\t\t}\n\t},\n\t\"admin/services/homeproxy/server\": {\n\t\t\"title\": \"Server Settings\",\n\t\t\"order\": 20,\n\t\t\"action\": {\n\t\t\t\"type\": \"view\",\n\t\t\t\"path\": \"homeproxy/server\"\n\t\t}\n\t},\n\t\"admin/services/homeproxy/status\": {\n\t\t\"title\": \"Service Status\",\n\t\t\"order\": 30,\n\t\t\"action\": {\n\t\t\t\"type\": \"view\",\n\t\t\t\"path\": \"homeproxy/status\"\n\t\t}\n\t}\n}\n"
     },
     "luci-app-package-manager.json": {
       "repository": "https://github.com/immortalwrt/luci",

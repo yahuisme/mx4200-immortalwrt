@@ -75,7 +75,7 @@ class CustomScopeTests(unittest.TestCase):
                     (root / '.custom-revisions.tsv').write_text('existing Git provenance\n')
                     (root / '.external-packages/provenance.json').write_text('existing APK provenance\n')
                     (root / 'tmp/.packageinfo').write_text('existing index\n')
-                    for name in ('luci-app-homeproxy', 'sing-box'):
+                    for name in ('luci-app-easyproxy', 'sing-box'):
                         path = root / 'package' / name / 'Makefile'
                         path.parent.mkdir()
                         path.write_text('existing ' + name + '\n')

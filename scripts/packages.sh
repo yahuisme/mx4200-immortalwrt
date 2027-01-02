@@ -12,7 +12,7 @@ git clone --depth=1 --single-branch --branch main "$url" "$stage/packages"
 revision=$(git -C "$stage/packages" rev-parse --verify HEAD)
 [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
 
-recipes=(luci-app-homeproxy sing-box-tiny luci-app-easymesh prplmesh-easymesh)
+recipes=(luci-app-easyproxy sing-box-tiny luci-app-easymesh prplmesh-easymesh)
 for name in "${recipes[@]}"; do
     test -s "$stage/packages/$name/Makefile" || { echo "ERROR: missing $name/Makefile" >&2; exit 1; }
 done

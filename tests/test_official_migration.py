@@ -78,7 +78,7 @@ class OfficialMigrationTests(unittest.TestCase):
             'luci-app-cpufreq', 'luci-i18n-cpufreq-zh-cn',
             'luci-app-ttyd', 'luci-app-wol', 'curl',
             'luci-app-easymesh', 'luci-i18n-easymesh-zh-cn', 'prplmesh-easymesh',
-            'luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box-tiny',
+            'luci-app-easyproxy', 'luci-i18n-easyproxy-zh-cn', 'sing-box-tiny',
             'kmod-nft-tproxy', 'kmod-tun', 'kmod-tcp-bbr', 'ip-full',
         })
         curl = [line for line in config if line.startswith('CONFIG_PACKAGE_curl=')
@@ -114,7 +114,7 @@ class OfficialMigrationTests(unittest.TestCase):
                         'firewall4', 'kmod-tun', 'kmod-inet-diag', 'kmod-nft-tproxy', 'kmod-tcp-bbr', 'ip-full',
                         'openwrt-keyring', 'ucode-mod-digest',
                         'luci-app-easymesh', 'luci-i18n-easymesh-zh-cn', 'prplmesh-easymesh',
-                        'luci-app-homeproxy', 'luci-i18n-homeproxy-zh-cn', 'sing-box-tiny'):
+                        'luci-app-easyproxy', 'luci-i18n-easyproxy-zh-cn', 'sing-box-tiny'):
             self.assertIn('CONFIG_PACKAGE_' + package + '=y', config)
         for package in ('sing-box',
                         'kmod-bonding', 'proto-bonding', 'kmod-fs-btrfs', 'kmod-fuse',

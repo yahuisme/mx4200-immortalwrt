@@ -30,7 +30,7 @@ HomeWRK requires a TTL connection inside the case for first installation. Verify
 | App | Purpose |
 | --- | --- |
 | [EasyMesh](https://github.com/yahuisme/packages/tree/main/luci-app-easymesh) | Set up controllers and agents and check backhaul status. Disabled by default. |
-| [HomeProxy](https://github.com/yahuisme/packages/tree/main/luci-app-homeproxy) | Manage proxy connections. Includes sing-box-tiny; requires configuration. |
+| [EasyProxy](https://github.com/yahuisme/packages/tree/main/luci-app-easyproxy) | Manage proxy connections. Includes sing-box-tiny; requires configuration. |
 | Advanced Reboot | Switch boot slots on MX4200 v1/v2 and MX4300. Native LuCI does not support slot switching on HomeWRK. |
 | CPU performance | Adjust the CPU frequency scaling policy. |
 | Aurora settings | Customize the theme and interface. |

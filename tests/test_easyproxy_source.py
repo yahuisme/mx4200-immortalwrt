@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 URL = 'https://github.com/yahuisme/packages.git'
 
 
-class HomeProxySource(unittest.TestCase):
+class EasyProxySource(unittest.TestCase):
     def test_import_replaces_only_selected_links_and_records_source(self):
         for fault in ('', 'missing-recipe', 'clone', 'curl-drift'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
@@ -37,7 +37,7 @@ endef
                 curl.write_text(original)
                 sources = [('luci-app-easymesh', 'luci', 'luci-app-easymesh'),
                            ('prplmesh-easymesh', 'packages', 'prplmesh-easymesh'),
-                           ('luci-app-homeproxy', 'luci', 'luci-app-homeproxy'),
+                           ('luci-app-easyproxy', 'luci', 'luci-app-easyproxy'),
                            ('sing-box', 'packages', 'sing-box-tiny')]
                 for official, feed, custom in sources:
                     recipe = build / 'feeds' / feed / official
